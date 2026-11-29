@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""prompts/daily-update.md에 워크북별 할 일을 채워 출력한다. 사용: render_prompt.py <localbiz|thingstodo> <workbook_path> <budget_min>"""
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+kind, wb, budget = sys.argv[1], sys.argv[2], sys.argv[3]
+
+LOCALBIZ_TASKS = """1. **기존 업체 재검증** (README 3·9-1·9-2·11·12·14·18번) — 02_업체검색마스터에서 lifecycle_status=영업중인 행을 last_verified가 오래된 순으로 최대 25곳, 시간이 남으면 확인필요 행(12-1번 예외 배치, google_verified_open_yn=N)도 오래된 순으로 이어서.
+   - 평점·리뷰수: google_maps_url(또는 review_site=tripadvisor면 google_review_url) 링크를 먼저 열어 읽어(18번). 리뷰수가 기존보다 클 때만 바뀜(도구가 강제).
+   - 영업 여부·주소·전화·영업시간을 Google/공식 채널로 확인. 영업시간은 9-1·9-2번 형식(한글 요일, 24시간제, 월→일 순서).
+   - 바뀐 값만 set + log. 바뀐 게 없어도 last_verified=오늘(11번).
+   - 영업 중이 확인되면 google_verified_open_yn=Y·google_verified_at=오늘, 확인필요였던 행은 12번 기준을 다 채우면 lifecycle_status=영업중·publish_status=게시·release_gate=게시가능.
+   - 폐업은 Google에 영구 폐업 표시 등 근거가 분명할 때만. 처리 방식은 13번과 기존 08_삭제·재등록차단 행의 관행을 그대로 따라(상태값 변경 + 차단 목록 행 추가, 물리 삭제 없음). 애매하면 확인필요 + review_notes(3번).
+2. **신규 업체 발굴** (README 1·2·3·5·6·7·9·10·12·15·17번) — 01_소스레지스트리 active_yn=Y 소스를 priority 순(P0→)으로, 특히 Google 검색·지도·뉴스·SNS로 최근 개업한 한인 대상 업체를 찾아 최대 10곳.
+   - 등록 전 중복 확인: 이름·주소·전화로 `query --contains`해 보고(10번), 같은 업체면 신규 대신 기존 행 갱신. 08_삭제·재등록차단에 있으면 등록 금지(도구도 canonical_key로 막음).
+   - Google로 실제 영업 중임을 확인한 것만 게시(12번), 아니면 보류 + 사유.
+   - tagline_ko·summary_ko·summary_en은 9번 규칙(금지 문구 포함)대로. Google 평점·리뷰수도 같은 연산에서 같이 채워.
+   - 음식점이면 확인 가능한 메뉴를 05_메뉴에 행으로(7번, menu_id는 기존 형식 `<entity_id>-M01`). 06_업체사진현황에도 기존 관행대로 행을 추가하고 photos_note에 사진 출처만(15번).
+3. **소스 기록** — 검색한 01_소스레지스트리 행의 last_crawled_at=오늘 등 기존 관행대로 갱신. 새 소스 후보는 등록하지 말고 04_실행요약 summary에 남겨(16번)."""
+
+LOCALBIZ_NOTES = """카테고리: README 6번에는 9개 이름(음식점, 마트·식품, 교육, 미용·건강 …)이 적혀 있지만, 현재 시트는 그 뒤 바뀐 이름(음식점, 기업·기관, 교육·학원, 뷰티·의료, 쇼핑·식품, 금융·법률, 생활·주거, 여행·교통, 종교)을 쓰고 있어. 신규 행은 README 6번 판정 기준(핵심 행동)으로 판단하되 이름은 현재 시트에서 쓰는 값 중 맞는 것으로 써. 기존 행 카테고리를 일괄로 바꾸지 마. area는 README 17번 표준값(플래닝 에어리어 한글명)."""
+
+THINGSTODO_TASKS = """0. 워크플로가 이미 `close-ended`로 종료일이 지난 행을 종료 처리(종료·보관·비노출)하고 시작일이 된 예정 행을 진행중으로 바꿔 뒀어 — 다시 하지 마.
+1. **기존 레코드 재검증** (README 3·4·11·14·18번) — 종료가 아닌 행(진행중·예정·운영중·상시운영·임시휴관)만, last_verified가 오래된 순으로 최대 30건.
+   - 공식 출처로 날짜·시간·가격·장소·운영상태·취소 여부 확인. 바뀐 값만 set + log, 바뀐 게 없어도 last_verified=오늘(11번).
+   - 구글 평점·리뷰수·google_review_url 갱신(18번 형식, 다른 플랫폼 값은 review_notes에 출처 명시).
+2. **신규 발굴** (README 2·5·6·7·8·9·10·12·15·17·18번) — 01_소스레지스트리 active_yn=Y 소스를 priority 순(P0→P4)으로 검색해 진행 중·예정 행사와 새 명소를 최대 15건.
+   - 이미 종료된 행사는 등록 금지(2번). 중복은 10번 기준으로 판단(이름·베뉴·날짜로 `query --contains`).
+   - category는 6·7번(11개 중 하나), content_type 필수(8번), area는 17번 허용값만, summary_ko는 존댓말 120~180자(9·9-1번), summary_en 필수(9-2번), 평점은 같은 연산에서 같이(18번).
+   - canonical_key·entity_id·record_kind는 기존 행 형식 그대로(PLACE|…/EVENT|…, SGA-/SEM-C- 접두어).
+   - 공식 출처 + 필수값 완비면 게시(12번), 아니면 보류 + 사유.
+3. **신규 소스** — 꾸준히 쓸 만한 공식 소스를 찾으면 16번 기준으로 01_소스레지스트리에 추가(active_yn=Y, crawl_status=신규). 검색한 소스는 last_crawled_at=오늘 등 기존 관행대로 갱신.
+4. **05_검증결과** — 기존 행 관행대로 오늘 실행의 점검 결과 행을 추가."""
+
+THINGSTODO_NOTES = """category는 README 6번의 11개 값만 새로 써(기존에 섞여 있는 '한인주최행사' 같은 값은 새로 만들지 마). area는 17번 허용값 목록 밖의 값을 만들지 마."""
+
+if kind == "localbiz":
+    tasks, notes, label, fname = LOCALBIZ_TASKS, LOCALBIZ_NOTES, "업체검색", "PIJA_LocalBiz_Automation.xlsx"
+else:
+    tasks, notes, label, fname = THINGSTODO_TASKS, THINGSTODO_NOTES, "즐길거리", "PIJA_ThingsToDo_Automation.xlsx"
+
+tpl = open("prompts/daily-update.md", encoding="utf-8").read()
+for k, v in {"{{WORKBOOK}}": wb, "{{KIND}}": label, "{{FILENAME}}": fname, "{{TASKS}}": tasks,
+             "{{KIND_NOTES}}": notes, "{{BUDGET_MIN}}": budget}.items():
+    tpl = tpl.replace(k, v)
+print(tpl)

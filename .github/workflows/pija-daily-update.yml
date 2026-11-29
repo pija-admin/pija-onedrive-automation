@@ -1,0 +1,169 @@
+name: PIJA daily workbook update
+# 매일 07:00 싱가포르(= 23:00 UTC 전날) — PC가 꺼져 있어도 GitHub에서 돈다.
+# 흐름: OneDrive 원본 내려받기 → (즐길거리) 종료일 지난 행 자동 종료 → Claude가 00_README 규칙대로 조사·갱신
+#       → 서식·삭제 안전 검사 → 원본이 그사이 안 바뀌었으면 백업 후 덮어쓰기(바뀌었으면 충돌 폴더에만 저장).
+on:
+  schedule:
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'both / localbiz / thingstodo'
+        default: both
+      mode:
+        description: 'test = PIJA_Automation_Test 폴더에만 저장, live = 원본 갱신'
+        default: test
+      budget_min:
+        description: 'Claude 작업 시간 예산(분)'
+        default: '100'
+      model:
+        description: 'Claude 모델'
+        default: claude-sonnet-5-5
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: localbiz
+            file: PIJA_LocalBiz_Automation.xlsx
+          - kind: thingstodo
+            file: PIJA_ThingsToDo_Automation.xlsx
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    concurrency:
+      group: pija-daily-${{ matrix.kind }}
+      cancel-in-progress: false
+    env:
+      KIND: ${{ matrix.kind }}
+      FILE: ${{ matrix.file }}
+      MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode }}
+      BUDGET: ${{ inputs.budget_min || '100' }}
+      MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
+      ROOT: pija-onedrive:Documents/16.PIJA/Database
+      RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+    steps:
+      - name: Skip check
+        id: gate
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target || 'both' }}
+          HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [[ "$TARGET" != "both" && "$TARGET" != "$KIND" ]]; then echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ "$HAS_CLAUDE" != "true" ]]; then
+            echo "::warning::CLAUDE_CODE_OAUTH_TOKEN 시크릿이 없어 건너뜀 (README 참고)"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Install rclone and Claude Code
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
+          npm install -g @anthropic-ai/claude-code
+          mkdir -p work
+
+      - name: Download original from OneDrive
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+        run: |
+          set -euo pipefail; umask 077
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$RUNNER_TEMP/rclone.conf"
+          rc() { rclone --config "$RUNNER_TEMP/rclone.conf" "$@"; }
+          rc lsjson --hash --stat "$ROOT/$FILE" > work/before.json
+          rc copyto "$ROOT/$FILE" work/original.xlsx
+          python3 -m zipfile --test work/original.xlsx > /dev/null
+          cp work/original.xlsx work/wb.xlsx
+          rm -f "$RUNNER_TEMP/rclone.conf"   # Claude 단계 전에 인증 파일 제거
+
+      - name: Auto-close ended events (ThingsToDo)
+        if: steps.gate.outputs.run == 'true' && matrix.kind == 'thingstodo'
+        run: python3 tools/xlsx_tool.py close-ended work/wb.xlsx --out work/close-ended-ops.json | tee work/close-ended-report.json
+
+      - name: Claude — research and update by 00_README rules
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -uo pipefail
+          python3 tools/render_prompt.py "$KIND" work/wb.xlsx "$BUDGET" > work/prompt.md
+          timeout --signal=INT "$((BUDGET + 25))m" claude -p "$(cat work/prompt.md)" \
+            --model "$MODEL" --max-turns 600 \
+            --allowedTools "Bash(python3 tools/xlsx_tool.py:*)" "Bash(date:*)" Read Write Edit Glob Grep WebSearch WebFetch \
+            --output-format stream-json --verbose > work/claude.jsonl
+          echo "claude exit: $?"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          last = None
+          for line in open("work/claude.jsonl", encoding="utf-8"):
+              try:
+                  ev = json.loads(line)
+              except Exception:
+                  continue
+              if ev.get("type") == "result":
+                  last = ev
+          print(f"## {__import__('os').environ['FILE']}\n")
+          print((last or {}).get("result") or "(Claude 최종 요약 없음 — 시간 초과 또는 오류. 적용된 연산까지는 저장됨)")
+          PY
+          true
+
+      - name: Safety check (format kept, nothing deleted)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          python3 tools/xlsx_tool.py verify work/wb.xlsx
+          python3 tools/guard_diff.py work/original.xlsx work/wb.xlsx | tee work/guard.json
+          { echo; echo '```json'; cat work/guard.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to OneDrive (backup first, refuse if original changed meanwhile)
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+        run: |
+          set -euo pipefail; umask 077
+          if cmp -s work/original.xlsx work/wb.xlsx; then echo "변경 없음 — 업로드 생략"; exit 0; fi
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$RUNNER_TEMP/rclone.conf"
+          trap 'rm -f "$RUNNER_TEMP/rclone.conf"' EXIT
+          rc() { rclone --config "$RUNNER_TEMP/rclone.conf" "$@"; }
+          day="$(TZ=Asia/Singapore date +%Y-%m-%d)"
+          if [[ "$MODE" != "live" ]]; then
+            dest="$ROOT/PIJA_Automation_Test/daily-$day-$GITHUB_RUN_ID/$FILE"
+            rc copyto work/wb.xlsx "$dest"
+            echo "테스트 모드 — $dest 에만 저장" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          rc lsjson --hash --stat "$ROOT/$FILE" > work/after.json
+          if ! python3 -c "import json,sys;a,b=json.load(open('work/before.json')),json.load(open('work/after.json'));sys.exit(0 if (a.get('Size'),a.get('ModTime'),a.get('Hashes'))==(b.get('Size'),b.get('ModTime'),b.get('Hashes')) else 1)"; then
+            dest="$ROOT/PIJA_Automation_Conflicts/$day-$GITHUB_RUN_ID-$FILE"
+            rc copyto work/wb.xlsx "$dest"
+            echo "::error::작업 중에 원본이 수정돼 덮어쓰지 않음. 자동 갱신본은 $dest" ; exit 1
+          fi
+          rc copyto "$ROOT/$FILE" "$ROOT/Backup/auto/$day/$FILE"
+          rc copyto work/wb.xlsx "$ROOT/$FILE"
+          rc copyto "$ROOT/$FILE" work/roundtrip.xlsx
+          cmp -s work/wb.xlsx work/roundtrip.xlsx
+          echo "원본 갱신 완료 (이전 파일 백업: Backup/auto/$day/$FILE)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep run log
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-${{ matrix.kind }}
+          path: |
+            work/claude.jsonl
+            work/guard.json
+            work/close-ended-report.json
+            work/ops-*.json
+          retention-days: 14
+          if-no-files-found: ignore
