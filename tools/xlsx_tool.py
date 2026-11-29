@@ -510,7 +510,8 @@ def cmd_apply(wb, args):
                     sh.set_value(r, sh.headers[f], v)
                     report["updated_cells"] += 1
                     if f not in NO_LOG_FIELDS:
-                        log_change(op["id"], title, f, old, nv, op.get("log"))
+                        lg = op.get("log") or (None if TRUSTED or sh.name not in MASTER_SHEETS else {"change_type": "UPDATE", "reason": "자동화 갱신(사유 미기재)"})
+                        log_change(op["id"], title, f, old, nv, lg)
             elif op["op"] == "append":
                 row = dict(op["row"])
                 key = op.get("key") or next(iter(sh.headers))

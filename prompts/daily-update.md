@@ -45,6 +45,8 @@
      — `log`를 넣으면 바뀐 칸마다 03_변경이력이 자동으로 남아(README 11번). last_verified만 바뀐 건 이력에 안 남겨.
    - 추가: `{"op":"append","sheet":"<시트>","row":{...},"log":{...}}` — 마스터 신규 행은 `log`를 넣어 이력에 'record' 추가 기록을 남겨. ID는 `next-id`로 받아(예: `python3 tools/xlsx_tool.py next-id {{WORKBOOK}} <시트> --col entity_id --prefix <접두어>`).
    - 이력 행을 직접 append할 필요는 없어(log가 대신함). 실행요약·검증결과·소스레지스트리 행은 직접 update/append.
+   - review_notes처럼 메모가 쌓이는 칸은 기존 내용을 지우지 말고 뒤에 " / YYYY-MM-DD: 새 메모" 식으로 덧붙여(먼저 `get`으로 현재 값을 확인).
+   - 마스터 시트 update에는 항상 `log`를 넣어(빼먹어도 도구가 기본 사유로 이력을 남기지만, 근거를 적는 게 원칙).
 3. 결과 JSON의 `errors`·`skipped`를 꼭 읽어. skipped는 규칙(관리자 잠금·리뷰수 감소)으로 막힌 거라 정상이고, errors는 고쳐서 다시 적용해.
 4. **5~10건마다 바로 적용해** — 시간이 다 돼서 중간에 끊겨도 적용된 만큼은 저장돼. 마지막에 몰아서 적용하지 마.
 
