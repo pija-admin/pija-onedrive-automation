@@ -1,0 +1,37 @@
+name: OneDrive test-copy round trip
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Install rclone
+        run: sudo apt-get install -y --no-install-recommends rclone
+      - name: Save and verify copies without updating the original files
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+          RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "${PIJA_RCLONE_CONFIG:-}"
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/rclone.conf" "$scratch/source.xlsx" "$scratch/roundtrip.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/rclone.conf"
+          unset PIJA_RCLONE_CONFIG
+          rclone_cmd=(rclone --config "$scratch/rclone.conf")
+          root="pija-onedrive:Documents/16.PIJA/Database"
+          test_dir="PIJA_Automation_Test/run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          for file in PIJA_LocalBiz_Automation.xlsx PIJA_ThingsToDo_Automation.xlsx; do
+            "${rclone_cmd[@]}" copyto "$root/$file" "$scratch/source.xlsx" --ignore-times
+            "${rclone_cmd[@]}" copyto "$scratch/source.xlsx" "$root/$test_dir/$file" --immutable
+            "${rclone_cmd[@]}" copyto "$root/$test_dir/$file" "$scratch/roundtrip.xlsx" --ignore-times
+            cmp -s "$scratch/source.xlsx" "$scratch/roundtrip.xlsx"
+            printf 'PASS: %s saved as a test copy and verified byte-for-byte\n' "$file"
+          done
+          printf 'Test copies retained under %s\n' "$test_dir"
