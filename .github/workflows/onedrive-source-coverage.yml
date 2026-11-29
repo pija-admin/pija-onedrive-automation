@@ -1,0 +1,104 @@
+name: PIJA source coverage pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/onedrive-source-coverage.yml']
+permissions: {}
+jobs:
+  test-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: sudo apt-get install -y --no-install-recommends rclone python3-openpyxl
+      - name: Inspect selected public sources listed in both workbooks
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+          RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "${PIJA_RCLONE_CONFIG:-}"
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/config.ini" "$scratch/source.xlsx" "$scratch/output.xlsx" "$scratch/roundtrip.xlsx" "$scratch/biz.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/config.ini"
+          unset PIJA_RCLONE_CONFIG
+          remote="pija-onedrive:Documents/16.PIJA/Database/PIJA_Automation_Test"
+          rclone --config "$scratch/config.ini" copyto "$remote/run-46241644607-1/PIJA_ThingsToDo_Automation.xlsx" "$scratch/source.xlsx"
+          rclone --config "$scratch/config.ini" copyto "$remote/run-46241644607-1/PIJA_LocalBiz_Automation.xlsx" "$scratch/biz.xlsx"
+          /usr/bin/python3 - "$scratch/biz.xlsx" "$scratch/source.xlsx" <<'PY'
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+          from urllib.error import HTTPError
+          import sys
+          from openpyxl import load_workbook
+          
+          ALLOWED = {"yellowsing.com.sg", "hankookchon.com", "korcham.org.sg",
+                     "gardensbythebay.com.sg", "visitsingapore.com", "nationalgallery.sg",
+                     "nhb.gov.sg", "esplanade.com", "mandai.com", "sentosa.com.sg",
+                     "nparks.gov.sg", "sistic.com.sg", "vivocity.com.sg"}
+          def permitted(url):
+              try:
+                  u = urlsplit(url)
+                  return u.scheme == "https" and not u.username and not u.password and u.port in (None,443) and (u.hostname or "").removeprefix("www.") in ALLOWED
+              except ValueError:
+                  return False
+          
+          class Redirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, target):
+                  if not permitted(target):
+                      raise ValueError("redirect_outside_allowlist")
+                  return super().redirect_request(req, fp, code, msg, headers, target)
+          
+          class Text(HTMLParser):
+              depth = 0
+              length = 0
+              def handle_starttag(self, tag, attrs):
+                  if tag in {"script","style"}:
+                      self.depth += 1
+              def handle_endtag(self, tag):
+                  if tag in {"script","style"} and self.depth:
+                      self.depth -= 1
+              def handle_data(self, s):
+                  if not self.depth:
+                      self.length += len(s.strip())
+          
+          def probe(item):
+              sid, url = item
+              try:
+                  opener = build_opener(Redirect())
+                  with opener.open(Request(url,headers={"User-Agent":"PIJA source coverage pilot"}),timeout=10) as res:
+                      kind = res.headers.get_content_type()
+                      raw = res.read(512000)
+                  if kind != "text/html":
+                      return sid, "non_html"
+                  p = Text()
+                  p.feed(raw.decode("utf-8",errors="replace"))
+                  return sid, "html_text_received" if p.length >= 350 else "insufficient_html_text"
+              except HTTPError as e:
+                  return sid, f"http_{e.code}"
+              except ValueError:
+                  return sid, "redirect_or_url_rejected"
+              except (OSError, TimeoutError):
+                  return sid, "network_error"
+          
+          for label, path in zip(("LocalBiz","ThingsToDo"),sys.argv[1:]):
+              wb = load_workbook(path, read_only=True)
+              rows = iter(wb["01_소스레지스트리"].values)
+              header = next(rows)
+              active = [d for row in rows if (d:=dict(zip(header,row))) and str(d.get("active_yn") or "").strip().upper()=="Y"]
+              candidates = [(str(d.get("source_id") or ""),str(d.get("collection_url") or "").strip()) for d in active]
+              eligible = [(i,u) for i,u in candidates if permitted(u)]
+              sample = eligible[:6]
+              with ThreadPoolExecutor(max_workers=3) as pool:
+                  results = list(pool.map(probe,sample))
+              counts = dict(Counter(status for _,status in results))
+              print(f"COVERAGE {label}: active={len(active)}; eligible={len(eligible)}; attempted={len(sample)}; results={counts}; no writes")
+              print(f"HOLD {label}: automated field verification not performed; unverified records unchanged")
+              wb.close()
+          PY
