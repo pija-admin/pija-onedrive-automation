@@ -1,0 +1,73 @@
+name: OneDrive workbook structure
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  read-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+    steps:
+      - name: Install rclone
+        run: sudo apt-get install -y --no-install-recommends rclone
+      - name: Download and validate the two workbooks without modifying OneDrive
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${PIJA_RCLONE_CONFIG:-}" ]]; then
+            echo "::error::Repository secret PIJA_RCLONE_CONFIG is not configured."
+            exit 1
+          fi
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/rclone.conf" "$scratch/PIJA_LocalBiz_Automation.xlsx" "$scratch/PIJA_ThingsToDo_Automation.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/rclone.conf"
+          unset PIJA_RCLONE_CONFIG
+          for file in PIJA_LocalBiz_Automation.xlsx PIJA_ThingsToDo_Automation.xlsx; do
+            rclone --config "$scratch/rclone.conf" copyto "pija-onedrive:Documents/16.PIJA/Database/$file" "$scratch/$file"
+            python3 -m zipfile --test "$scratch/$file" >/dev/null
+            printf 'PASS: %s\n' "$file"
+            python3 - "$scratch/$file" <<'PIJA_README_PY'
+          import json, posixpath, sys, zipfile
+          import xml.etree.ElementTree as ET
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              book = ET.fromstring(z.read("xl/workbook.xml"))
+              rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+              targets = {r.get("Id"): r.get("Target") for r in rels}
+              strings = []
+              if "xl/sharedStrings.xml" in z.namelist():
+                  shared = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                  strings = ["".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")) for si in shared]
+          
+              def value(c):
+                  v = c.findtext("{*}v")
+                  if c.get("t") == "s" and v is not None:
+                      return strings[int(v)]
+                  if c.get("t") == "inlineStr":
+                      return "".join(t.text or "" for t in c.findall(".//{*}t"))
+                  return v or ""
+          
+              import re
+              for sheet in book.findall(".//{*}sheet"):
+                  name = sheet.get("name")
+                  if name == "00_README":
+                      continue
+                  rel_id = next(v for k, v in sheet.attrib.items() if k.endswith("}id"))
+                  target = targets[rel_id]
+                  path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("xl", target))
+                  rows = ET.fromstring(z.read(path)).findall(".//{*}row")
+                  header = {}
+                  for row in rows[:8]:
+                      columns = {c.get("r"): v for c in row.findall("{*}c") if re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", v := value(c))}
+                      keys = set(columns.values())
+                      if keys.intersection({"entity_id", "source_id", "run_id", "run_date", "source_name", "canonical_key", "publish_status", "changed_at"}) and len(columns) >= 3:
+                          header = columns
+                          break
+                  print("SCHEMA " + json.dumps({"workbook": posixpath.basename(sys.argv[1]), "sheet": name, "header": header, "xml_rows": len(rows)}, ensure_ascii=False))
+          PIJA_README_PY
+          done
