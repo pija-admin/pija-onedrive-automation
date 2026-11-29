@@ -1,0 +1,119 @@
+name: PIJA verified event copy test
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  test-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: sudo apt-get install -y --no-install-recommends rclone python3-openpyxl
+      - name: Verify one official event and upload only a new test copy
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+          RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "${PIJA_RCLONE_CONFIG:-}"
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/config.ini" "$scratch/source.xlsx" "$scratch/output.xlsx" "$scratch/roundtrip.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/config.ini"
+          unset PIJA_RCLONE_CONFIG
+          remote="pija-onedrive:Documents/16.PIJA/Database/PIJA_Automation_Test"
+          rclone --config "$scratch/config.ini" copyto "$remote/run-46241644607-1/PIJA_ThingsToDo_Automation.xlsx" "$scratch/source.xlsx"
+          /usr/bin/python3 - "$scratch/source.xlsx" "$scratch/output.xlsx" <<'PY'
+          from datetime import date, datetime
+          from pathlib import Path
+          import re
+          import sys
+          from openpyxl import load_workbook
+          
+          source, output = map(Path, sys.argv[1:])
+          official = "https://www.gardensbythebay.com.sg/en/things-to-do/calendar-of-events/christmas-wonderland-2026.html"
+          verified = date(2026, 11, 29)
+          book = load_workbook(source)
+          original_sheets = book.sheetnames[:]
+          master = book["02_즐길거리마스터"]
+          history = book["03_변경이력"]
+          summary = book["04_실행요약"]
+          
+          def headers(sheet):
+              return {str(c.value).strip(): c.column for c in sheet[1] if c.value is not None}
+          
+          def day(v):
+              return v.date() if isinstance(v, datetime) else v if isinstance(v, date) else date.fromisoformat(str(v)[:10]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(v)) else None
+          
+          m, h, s = map(headers, (master, history, summary))
+          ids = [master.cell(i, m["entity_id"]).value for i in range(2, master.max_row + 1)]
+          matches = []
+          for i in range(2, master.max_row + 1):
+              get = lambda key: master.cell(i, m[key]).value
+              title = re.sub(r"[^a-z0-9]+", " ", str(get("title_en") or "").casefold()).strip()
+              if title in {"christmas wonderland", "christmas wonderland 2026", "christmas wonderland at gardens by the bay"} and day(get("start_date")) == date(2026, 11, 27) and day(get("end_date")) == date(2027, 1, 3):
+                  matches.append(i)
+          if len(matches) != 1:
+              print(f"NOT SAVED: exact title/date matches: {len(matches)}")
+              sys.exit(3)
+          i = matches[0]
+          get = lambda key: master.cell(i, m[key])
+          entity = get("entity_id").value
+          if not entity or ids.count(entity) != 1:
+              sys.exit("NOT SAVED: missing or duplicate entity ID")
+          url = str(get("official_url").value or "")
+          if "gardensbythebay.com.sg" not in url.casefold() and "christmaswonderland.sg" not in url.casefold():
+              sys.exit("NOT SAVED: existing official source does not identify the venue or event")
+          protected = set(re.split(r"[,;\s]+", str(get("admin_locked_fields").value or "").casefold()))
+          old = get("event_time_note").value
+          new = "18:30-23:00; 마지막 입장 22:15"
+          if "last_verified" in protected or "event_time_note" in protected:
+              sys.exit("NOT SAVED: administrator locked the test fields")
+          if day(get("last_verified").value) and day(get("last_verified").value) > verified:
+              sys.exit("NOT SAVED: a newer verification already exists")
+          old_fmt = get("last_verified").number_format
+          get("last_verified").value = verified.isoformat() if isinstance(get("last_verified").value, str) else verified
+          if old_fmt != "General":
+              get("last_verified").number_format = old_fmt
+          history_before, summary_before = history.max_row, summary.max_row
+          changed = old != new
+          if changed:
+              get("event_time_note").value = new
+              values = {"history_id": f"PILOT-{verified}-{entity}-TIME", "changed_at": verified.isoformat(),
+                        "entity_id": entity, "change_type": "수정", "field_name": "event_time_note",
+                        "old_value": old, "new_value": new, "source_url": official}
+              for key, val in values.items():
+                  history.cell(history_before + 1, h[key], val)
+          values = {"run_date": verified.isoformat(), "sources_checked": 1, "new_added": 0, "duplicates_merged": 0,
+                    "master_row_count": sum(bool(x) for x in ids), "records_reverified": 1, "updated": int(changed),
+                    "notes": "테스트 복사본: 공식 행사 1건 검증. 전체 일일 소스 검색 아님."}
+          for key, val in values.items():
+              if key in s:
+                  summary.cell(summary_before + 1, s[key], val)
+          book.save(output)
+          check = load_workbook(output)
+          assert check.sheetnames == original_sheets
+          assert check[master.title].max_row == master.max_row
+          assert check[master.title].cell(i, m["event_time_note"]).value == new
+          assert day(check[master.title].cell(i, m["last_verified"]).value) == verified
+          assert check[history.title].max_row == history_before + int(changed)
+          assert check[summary.title].max_row == summary_before + 1
+          if changed:
+              assert check[history.title].cell(history_before + 1, h["source_url"]).value == official
+          baseline = load_workbook(source, read_only=False)
+          for ws in baseline:
+              target = check[ws.title]
+              for row in ws.iter_rows():
+                  for cell in row:
+                      if cell.data_type == "f":
+                          assert target[cell.coordinate].value == cell.value, f"formula changed: {ws.title} {cell.coordinate}"
+                      if cell.has_style:
+                          assert target[cell.coordinate].style_id == cell.style_id, f"style changed: {ws.title} {cell.coordinate}"
+          print(f"PASS: one event verified; {int(changed)} history row(s); one test summary row; existing formulas and cell styles checked")
+          PY
+          dest="$remote/verified-event-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/PIJA_ThingsToDo_Automation_TEST.xlsx"
+          rclone --config "$scratch/config.ini" copyto "$scratch/output.xlsx" "$dest" --immutable
+          rclone --config "$scratch/config.ini" copyto "$dest" "$scratch/roundtrip.xlsx"
+          cmp -s "$scratch/output.xlsx" "$scratch/roundtrip.xlsx"
+          printf 'PASS: verified OneDrive test copy round trip\n'
