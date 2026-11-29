@@ -39,6 +39,7 @@ jobs:
   update:
     strategy:
       fail-fast: false
+      max-parallel: 1   # 두 워크북을 차례로 — 구독 사용량(5시간 한도)을 한꺼번에 쓰지 않게(2026-11-29 live 실행이 한도로 중단됨)
       matrix:
         include:
           - kind: localbiz
@@ -154,10 +155,13 @@ jobs:
           for round in $(seq 1 60); do
             left=$(( (end - $(date +%s)) / 60 ))
             [[ $round -gt 1 && $(date +%s) -ge $stop_at ]] && break
+            set +e   # Claude가 오류·사용량 한도로 끝나도 그때까지 적용된 내용은 아래 검사·업로드·DB 반영으로 이어가게
             timeout --signal=INT "$(( left + 10 ))m" claude -p "$msg" "${resume[@]}" \
               --model "$MODEL" --max-turns 400 --allowedTools "${tools[@]}" \
               --output-format stream-json --verbose >> work/claude.jsonl
-            echo "round $round claude exit: $?"
+            rc=$?; set -e
+            echo "round $round claude exit: $rc"
+            if grep -q '"status":"rejected"' work/claude.jsonl; then echo "::warning::Claude 사용량 한도 도달 — 여기까지 적용된 내용으로 계속 진행"; break; fi
             sid=$(python3 -c "import json;r=[json.loads(l) for l in open('work/claude.jsonl',encoding='utf-8') if l.startswith('{')];r=[e for e in r if e.get('type')=='result'];print(r[-1].get('session_id','') if r else '')")
             done_flag=$(python3 -c "import json;r=[json.loads(l) for l in open('work/claude.jsonl',encoding='utf-8') if l.startswith('{')];r=[e for e in r if e.get('type')=='result'];t=(r[-1].get('result') or '').strip().splitlines() if r else [];print('1' if t and t[-1].strip()=='ALL_DONE' else '')")
             [[ -n "$done_flag" || -z "$sid" ]] && break
