@@ -516,7 +516,9 @@ def cmd_apply(wb, args):
                 key = op.get("key") or next(iter(sh.headers))
                 if not row.get(key):
                     report["errors"].append(f"#{i} {key} 값이 비어 있음"); continue
-                if find_row(sh, key, row[key]):
+                # 중복 거부는 ID 열에만 — 04_실행요약(run_date)·05_검증결과(구분)처럼 같은 값이 여러 행인 게 정상인 시트는 통과
+                id_like = key.endswith("_id") or key in ("block_key", "canonical_key")
+                if id_like and find_row(sh, key, row[key]):
                     report["errors"].append(f"#{i} {row[key]} 이미 있음 — update를 쓸 것"); continue
                 if sh.name in MASTER_SHEETS:
                     if not TRUSTED:
