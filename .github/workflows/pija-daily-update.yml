@@ -144,11 +144,27 @@ jobs:
         run: |
           set -uo pipefail
           python3 tools/render_prompt.py "$KIND" work/wb.xlsx "$BUDGET" > work/prompt.md
-          timeout --signal=INT "$((BUDGET + 25))m" claude -p "$(cat work/prompt.md)" \
-            --model "$MODEL" --max-turns 800 \
-            --allowedTools "Bash(python3 tools/xlsx_tool.py:*)" "Bash(date:*)" Read Write Edit Glob Grep WebSearch WebFetch \
-            --output-format stream-json --verbose > work/claude.jsonl
-          echo "claude exit: $?"
+          end=$(( $(date +%s) + BUDGET * 60 ))      # 마감(= 프롬프트에 적힌 시각)
+          stop_at=$(( end - 15 * 60 ))               # 마감 15분 전부터는 새로 이어 붙이지 않음
+          tools=("Bash(python3 tools/xlsx_tool.py:*)" "Bash(date:*)" Read Write Edit Glob Grep WebSearch WebFetch)
+          : > work/claude.jsonl
+          msg="$(cat work/prompt.md)"; resume=()
+          # Claude가 "더 해도 소득이 적다"며 일찍 끝내는 경우가 있어(2026-11-29 테스트 2회 모두 2~3분) —
+          # 같은 세션을 이어서 다시 돌려 마감 15분 전까지 계속 일하게 한다. 대상을 다 봤으면 ALL_DONE으로 끝남.
+          for round in $(seq 1 12); do
+            left=$(( (end - $(date +%s)) / 60 ))
+            [[ $round -gt 1 && $(date +%s) -ge $stop_at ]] && break
+            timeout --signal=INT "$(( left + 10 ))m" claude -p "$msg" "${resume[@]}" \
+              --model "$MODEL" --max-turns 400 --allowedTools "${tools[@]}" \
+              --output-format stream-json --verbose >> work/claude.jsonl
+            echo "round $round claude exit: $?"
+            sid=$(python3 -c "import json;r=[json.loads(l) for l in open('work/claude.jsonl',encoding='utf-8') if l.startswith('{')];r=[e for e in r if e.get('type')=='result'];print(r[-1].get('session_id','') if r else '')")
+            done_flag=$(python3 -c "import json;r=[json.loads(l) for l in open('work/claude.jsonl',encoding='utf-8') if l.startswith('{')];r=[e for e in r if e.get('type')=='result'];print('1' if r and 'ALL_DONE' in (r[-1].get('result') or '') else '')")
+            [[ -n "$done_flag" || -z "$sid" ]] && break
+            resume=(--resume "$sid")
+            left=$(( (end - $(date +%s)) / 60 ))
+            msg="아직 마감까지 약 ${left}분 남았어. 2단계 목표 수량을 다 채울 때까지 같은 순서로 계속해 — 이미 처리한 레코드는 건너뛰고, 확인이 어려운 레코드는 review_notes에 사유만 남기고 바로 다음 레코드로 넘어가(한 건에 오래 붙잡혀 있지 마). 마감 15분 전이 되면 마지막 단계(실행요약 갱신·verify·요약)를 해. 04_실행요약의 오늘 행은 새로 만들지 말고 이미 만든 행을 update로 고쳐. 정말로 대상 레코드를 전부 다 확인했으면 마지막 답변 끝에 ALL_DONE 이라고 적어."
+          done
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json, os
           last = None
