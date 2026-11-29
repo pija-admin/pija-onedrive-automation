@@ -4,6 +4,8 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 kind, wb, budget = sys.argv[1], sys.argv[2], sys.argv[3]
+import datetime as _dt
+deadline = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(minutes=int(budget))).strftime("%Y-%m-%d %H:%M")
 
 LOCALBIZ_TASKS = """1. **기존 업체 재검증** (README 3·9-1·9-2·11·12·14·18번) — 02_업체검색마스터에서 lifecycle_status=영업중인 행을 last_verified가 오래된 순으로 최대 25곳, 시간이 남으면 확인필요 행(12-1번 예외 배치, google_verified_open_yn=N)도 오래된 순으로 이어서.
    - 평점·리뷰수: google_maps_url(또는 review_site=tripadvisor면 google_review_url) 링크를 먼저 열어 읽어(18번). 리뷰수가 기존보다 클 때만 바뀜(도구가 강제).
@@ -18,7 +20,7 @@ LOCALBIZ_TASKS = """1. **기존 업체 재검증** (README 3·9-1·9-2·11·12·
    - 음식점이면 확인 가능한 메뉴를 05_메뉴에 행으로(7번, menu_id는 기존 형식 `<entity_id>-M01`). 06_업체사진현황에도 기존 관행대로 행을 추가하고 photos_note에 사진 출처만(15번).
 3. **소스 기록** — 검색한 01_소스레지스트리 행의 last_crawled_at=오늘 등 기존 관행대로 갱신. 새 소스 후보는 등록하지 말고 04_실행요약 summary에 남겨(16번)."""
 
-LOCALBIZ_NOTES = """카테고리: README 6번에는 9개 이름(음식점, 마트·식품, 교육, 미용·건강 …)이 적혀 있지만, 현재 시트는 그 뒤 바뀐 이름(음식점, 기업·기관, 교육·학원, 뷰티·의료, 쇼핑·식품, 금융·법률, 생활·주거, 여행·교통, 종교)을 쓰고 있어. 신규 행은 README 6번 판정 기준(핵심 행동)으로 판단하되 이름은 현재 시트에서 쓰는 값 중 맞는 것으로 써. 기존 행 카테고리를 일괄로 바꾸지 마. area는 README 17번 표준값(플래닝 에어리어 한글명)."""
+LOCALBIZ_NOTES = """카테고리는 README 6번의 9개(앱과 같은 이름)만 써. 기존 행 카테고리를 일괄로 바꾸지는 마(재검증하다 명백히 틀린 것만 근거와 함께 고쳐). area는 README 17번 표준값(플래닝 에어리어 한글명)."""
 
 THINGSTODO_TASKS = """0. 워크플로가 이미 `close-ended`로 종료일이 지난 행을 종료 처리(종료·보관·비노출)하고 시작일이 된 예정 행을 진행중으로 바꿔 뒀어 — 다시 하지 마.
 1. **기존 레코드 재검증** (README 3·4·11·14·18번) — 종료가 아닌 행(진행중·예정·운영중·상시운영·임시휴관)만, last_verified가 오래된 순으로 최대 30건.
@@ -41,6 +43,6 @@ else:
 
 tpl = open("prompts/daily-update.md", encoding="utf-8").read()
 for k, v in {"{{WORKBOOK}}": wb, "{{KIND}}": label, "{{FILENAME}}": fname, "{{TASKS}}": tasks,
-             "{{KIND_NOTES}}": notes, "{{BUDGET_MIN}}": budget}.items():
+             "{{KIND_NOTES}}": notes, "{{BUDGET_MIN}}": budget, "{{DEADLINE_UTC}}": deadline}.items():
     tpl = tpl.replace(k, v)
 print(tpl)

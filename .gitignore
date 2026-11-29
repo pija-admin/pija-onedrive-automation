@@ -2,3 +2,7 @@ work/
 *.xlsx
 *.conf
 __pycache__/
+sync/node_modules/
+sync/scripts/sync-output/*
+!sync/scripts/sync-output/biz-reverse-area.json
+!sync/scripts/sync-output/geocode-sg-cache.json

@@ -1,0 +1,12 @@
+{
+  "name": "pija-workbook-sync",
+  "private": true,
+  "type": "module",
+  "description": "PIJA 자동화 워크북 ↔ 앱 DB(Supabase) 동기화 — SEMO 프로토타입 scripts에서 옮겨와 PIJA 전용으로 정리(2026-11-29)",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "dotenv": "^16.4.5",
+    "sharp": "^0.35.4",
+    "xlsx": "^0.18.5"
+  }
+}

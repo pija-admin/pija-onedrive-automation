@@ -1,0 +1,61 @@
+// 싱가포르 주소 → 좌표. 1) 주소에 6자리 우편번호가 있으면 OneMap 우편번호 검색(건물 단위로 정확),
+// 2) 없으면 OneMap 주소/건물명 검색, 3) 그래도 없으면 Photon(OSM). 싱가포르 밖이거나 섬 중심점
+// 같은 뭉뚱그린 결과는 버린다. 결과는 sync-output/geocode-sg-cache.json에 캐시.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CACHE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "sync-output");
+const CACHE = join(CACHE_DIR, "geocode-sg-cache.json");
+let cache = existsSync(CACHE) ? JSON.parse(readFileSync(CACHE, "utf-8")) : {};
+const save = () => { mkdirSync(CACHE_DIR, { recursive: true }); writeFileSync(CACHE, JSON.stringify(cache, null, 1)); };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const inSg = (c) => c && c.lat > 1.15 && c.lat < 1.48 && c.lng > 103.55 && c.lng < 104.1;
+// OneMap/Photon이 "Singapore"만 맞췄을 때 돌려주는 섬 중심 근처 — 위치 정보로 쓸 수 없다.
+const isVague = (c) => Math.abs(c.lat - 1.3521) < 0.01 && Math.abs(c.lng - 103.8198) < 0.01;
+
+async function getJson(url) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const res = await fetch(url, { headers: { "User-Agent": "pija-automation/1.0" }, signal: AbortSignal.timeout(15000) });
+      if (res.status === 429 || res.status >= 500) { await sleep(2500 * (attempt + 1)); continue; }
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { await sleep(1500 * (attempt + 1)); }
+  }
+  return null;
+}
+
+async function oneMap(q) {
+  const j = await getJson(`https://www.onemap.gov.sg/api/common/elastic/search?searchVal=${encodeURIComponent(q)}&returnGeom=Y&getAddrDetails=Y&pageNum=1`);
+  const r = j?.results?.[0];
+  if (!r) return null;
+  const c = { lat: Number(r.LATITUDE), lng: Number(r.LONGITUDE) };
+  return inSg(c) && !isVague(c) ? c : null;
+}
+
+async function photon(q) {
+  const j = await getJson(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lang=en&bbox=103.55,1.15,104.1,1.48`);
+  const g = j?.features?.[0]?.geometry?.coordinates;
+  if (!Array.isArray(g)) return null;
+  const c = { lat: g[1], lng: g[0] };
+  return inSg(c) && !isVague(c) ? c : null;
+}
+
+// address: 영문 주소(필수에 가까움), name: 장소/행사명(보조 검색어)
+export async function geocodeSg(address, name) {
+  const key = `${address || ""}|${name || ""}`;
+  if (key in cache) return cache[key];
+  let out = null;
+  const postal = (address || "").match(/\b(\d{6})\b/)?.[1];
+  if (postal) out = await oneMap(postal);
+  if (!out && address && !/^singapore\b|virtual|online|islandwide|various/i.test(address.trim())) {
+    // "24 Sentosa Gateway, Singapore 098137"처럼 쉼표 앞 첫 덩어리가 OneMap 검색에 가장 잘 맞는다.
+    out = await oneMap(address.split(",")[0].trim()) || await photon(address);
+  }
+  if (!out && name) out = await photon(`${name} Singapore`);
+  cache[key] = out;
+  save();
+  await sleep(150);
+  return out;
+}

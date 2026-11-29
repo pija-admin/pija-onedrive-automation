@@ -1,7 +1,15 @@
 name: PIJA daily workbook update
-# 매일 07:00 싱가포르(= 23:00 UTC 전날) — PC가 꺼져 있어도 GitHub에서 돈다.
-# 흐름: OneDrive 원본 내려받기 → (즐길거리) 종료일 지난 행 자동 종료 → Claude가 00_README 규칙대로 조사·갱신
-#       → 서식·삭제 안전 검사 → 원본이 그사이 안 바뀌었으면 백업 후 덮어쓰기(바뀌었으면 충돌 폴더에만 저장).
+# 매일 07:00 싱가포르(= 23:00 UTC 전날) — PC가 꺼져 있어도 GitHub에서 돈다. 워크북 두 개를 따로(병렬) 처리.
+# 순서(각 워크북 00_README의 실행 순서 그대로):
+#   1. OneDrive 원본 내려받기
+#   2. 역동기화(앱 DB → 엑셀): 관리자가 앱에서 고친 값·잠금 목록·직접 등록/삭제를 엑셀에 먼저 반영
+#        (즐길거리 reverse-sync-admin-edits.mjs / 업체 reverse-sync-biz-db-to-excel.mjs → 서식 보존 도구로 적용)
+#   3. (즐길거리) 종료일 지난 행 자동 종료
+#   4. Claude가 00_README 규칙대로 조사·갱신(+ 사진 후보 work/photos.json)
+#   5. 서식·삭제 안전 검사 → 6. OneDrive 원본 백업 후 덮어쓰기(그사이 원본이 바뀌었으면 중단)
+#   7. 정동기화(엑셀 → 앱 DB): sync-fun-listings.mjs(+좌표) / sync-biz-listings.mjs → (업체) reassign-biz-districts.mjs
+#   8. 사진 반영(upload-photos.mjs): 새 리스팅에 대표 사진·400px 썸네일
+# mode=test 이면 OneDrive는 테스트 폴더에만 저장하고 DB 단계는 전부 --dry-run(읽기만).
 on:
   schedule:
     - cron: '0 23 * * *'
@@ -11,7 +19,7 @@ on:
         description: 'both / localbiz / thingstodo'
         default: both
       mode:
-        description: 'test = PIJA_Automation_Test 폴더에만 저장, live = 원본 갱신'
+        description: 'test = 테스트 폴더 저장 + DB dry-run, live = 원본·DB 실제 반영'
         default: test
       budget_min:
         description: 'Claude 작업 시간 예산(분)'
@@ -23,6 +31,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash   # = bash -eo pipefail (| tee 가 앞 명령 실패를 가리지 않게)
+
 jobs:
   update:
     strategy:
@@ -31,10 +43,16 @@ jobs:
         include:
           - kind: localbiz
             file: PIJA_LocalBiz_Automation.xlsx
+            reverse: reverse-sync-biz-db-to-excel.mjs
+            forward: sync-biz-listings.mjs
+            cat: localbiz
           - kind: thingstodo
             file: PIJA_ThingsToDo_Automation.xlsx
+            reverse: reverse-sync-admin-edits.mjs
+            forward: sync-fun-listings.mjs
+            cat: fun
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 175
     concurrency:
       group: pija-daily-${{ matrix.kind }}
       cancel-in-progress: false
@@ -46,6 +64,8 @@ jobs:
       MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
       ROOT: pija-onedrive:Documents/16.PIJA/Database
       RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+      MASTER_WORKBOOK_PATH: work/wb.xlsx
+      BIZ_MASTER_WORKBOOK_PATH: work/wb.xlsx
     steps:
       - name: Skip check
         id: gate
@@ -53,26 +73,41 @@ jobs:
         env:
           TARGET: ${{ inputs.target || 'both' }}
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          HAS_DB: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' && secrets.SUPABASE_URL != '' && secrets.ADMIN_EMAIL != '' }}
         run: |
           if [[ "$TARGET" != "both" && "$TARGET" != "$KIND" ]]; then echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [[ "$HAS_CLAUDE" != "true" ]]; then
             echo "::warning::CLAUDE_CODE_OAUTH_TOKEN 시크릿이 없어 건너뜀 (README 참고)"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "db=$HAS_DB" >> "$GITHUB_OUTPUT"
+          [[ "$HAS_DB" == "true" ]] || echo "::warning::SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / ADMIN_EMAIL 시크릿이 없어 앱 DB 동기화·사진 단계는 건너뜀"
+          [[ "$MODE" == "live" ]] && echo "dry=" >> "$GITHUB_OUTPUT" || echo "dry=--dry-run" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         if: steps.gate.outputs.run == 'true'
         with:
           persist-credentials: false
 
-      - name: Install rclone and Claude Code
+      - name: Restore geocode caches
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            sync/scripts/sync-output/biz-reverse-area.json
+            sync/scripts/sync-output/geocode-sg-cache.json
+          key: geocache-${{ matrix.kind }}-${{ github.run_id }}
+          restore-keys: geocache-${{ matrix.kind }}-
+
+      - name: Install rclone, Claude Code, sync deps
         if: steps.gate.outputs.run == 'true'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
           npm install -g @anthropic-ai/claude-code
+          npm ci --prefix sync --no-audit --no-fund
           mkdir -p work
 
-      - name: Download original from OneDrive
+      - name: 1. Download original from OneDrive
         if: steps.gate.outputs.run == 'true'
         shell: bash
         env:
@@ -87,11 +122,21 @@ jobs:
           cp work/original.xlsx work/wb.xlsx
           rm -f "$RUNNER_TEMP/rclone.conf"   # Claude 단계 전에 인증 파일 제거
 
-      - name: Auto-close ended events (ThingsToDo)
+      - name: 2. Reverse sync (app DB → Excel)
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OPS_OUT: work/reverse-sync-ops.json
+        run: |
+          node sync/scripts/${{ matrix.reverse }} ${{ steps.gate.outputs.dry }}
+          PIJA_TRUSTED_SYNC=1 python3 tools/xlsx_tool.py apply work/wb.xlsx --ops work/reverse-sync-ops.json | tee work/reverse-sync-report.json
+
+      - name: 3. Auto-close ended events (ThingsToDo)
         if: steps.gate.outputs.run == 'true' && matrix.kind == 'thingstodo'
         run: python3 tools/xlsx_tool.py close-ended work/wb.xlsx --out work/close-ended-ops.json | tee work/close-ended-report.json
 
-      - name: Claude — research and update by 00_README rules
+      - name: 4. Claude — research and update by 00_README rules
         if: steps.gate.outputs.run == 'true'
         shell: bash
         env:
@@ -100,12 +145,12 @@ jobs:
           set -uo pipefail
           python3 tools/render_prompt.py "$KIND" work/wb.xlsx "$BUDGET" > work/prompt.md
           timeout --signal=INT "$((BUDGET + 25))m" claude -p "$(cat work/prompt.md)" \
-            --model "$MODEL" --max-turns 600 \
+            --model "$MODEL" --max-turns 800 \
             --allowedTools "Bash(python3 tools/xlsx_tool.py:*)" "Bash(date:*)" Read Write Edit Glob Grep WebSearch WebFetch \
             --output-format stream-json --verbose > work/claude.jsonl
           echo "claude exit: $?"
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
+          import json, os
           last = None
           for line in open("work/claude.jsonl", encoding="utf-8"):
               try:
@@ -114,19 +159,19 @@ jobs:
                   continue
               if ev.get("type") == "result":
                   last = ev
-          print(f"## {__import__('os').environ['FILE']}\n")
+          print(f"## {os.environ['FILE']} ({os.environ['MODE']})\n")
           print((last or {}).get("result") or "(Claude 최종 요약 없음 — 시간 초과 또는 오류. 적용된 연산까지는 저장됨)")
           PY
           true
 
-      - name: Safety check (format kept, nothing deleted)
+      - name: 5. Safety check (format kept, nothing deleted)
         if: steps.gate.outputs.run == 'true'
         run: |
           python3 tools/xlsx_tool.py verify work/wb.xlsx
           python3 tools/guard_diff.py work/original.xlsx work/wb.xlsx | tee work/guard.json
           { echo; echo '```json'; cat work/guard.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload to OneDrive (backup first, refuse if original changed meanwhile)
+      - name: 6. Upload to OneDrive (backup first, refuse if original changed meanwhile)
         if: steps.gate.outputs.run == 'true'
         shell: bash
         env:
@@ -147,13 +192,42 @@ jobs:
           if ! python3 -c "import json,sys;a,b=json.load(open('work/before.json')),json.load(open('work/after.json'));sys.exit(0 if (a.get('Size'),a.get('ModTime'),a.get('Hashes'))==(b.get('Size'),b.get('ModTime'),b.get('Hashes')) else 1)"; then
             dest="$ROOT/PIJA_Automation_Conflicts/$day-$GITHUB_RUN_ID-$FILE"
             rc copyto work/wb.xlsx "$dest"
-            echo "::error::작업 중에 원본이 수정돼 덮어쓰지 않음. 자동 갱신본은 $dest" ; exit 1
+            echo "::error::작업 중에 원본이 수정돼 덮어쓰지 않음(DB 동기화도 중단). 자동 갱신본은 $dest" ; exit 1
           fi
           rc copyto "$ROOT/$FILE" "$ROOT/Backup/auto/$day/$FILE"
           rc copyto work/wb.xlsx "$ROOT/$FILE"
           rc copyto "$ROOT/$FILE" work/roundtrip.xlsx
           cmp -s work/wb.xlsx work/roundtrip.xlsx
           echo "원본 갱신 완료 (이전 파일 백업: Backup/auto/$day/$FILE)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 7. Forward sync (Excel → app DB)
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+        run: |
+          node sync/scripts/${{ matrix.forward }} ${{ steps.gate.outputs.dry }} | tee work/forward-sync.log
+          if [[ "$KIND" == "localbiz" ]]; then node sync/scripts/reassign-biz-districts.mjs ${{ steps.gate.outputs.dry }} | tail -20 | tee work/reassign.log; fi
+          { echo; echo "### 앱 DB 동기화 (${MODE})"; grep -E "완료|신규|수정" work/forward-sync.log | tail -3; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 8. Photos → app storage
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node sync/scripts/upload-photos.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee work/photos.log
+          { echo; echo "### 사진 반영 (${MODE})"; echo '```'; cat work/photos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save geocode caches
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            sync/scripts/sync-output/biz-reverse-area.json
+            sync/scripts/sync-output/geocode-sg-cache.json
+          key: geocache-${{ matrix.kind }}-${{ github.run_id }}
 
       - name: Keep run log
         if: always() && steps.gate.outputs.run == 'true'
@@ -163,7 +237,11 @@ jobs:
           path: |
             work/claude.jsonl
             work/guard.json
-            work/close-ended-report.json
+            work/*-report.json
+            work/*.log
             work/ops-*.json
+            work/photos.json
+            work/reverse-sync-ops.json
+            sync/scripts/sync-output/*sync*.json
           retention-days: 14
           if-no-files-found: ignore

@@ -50,6 +50,9 @@ HISTORY_SHEET = "03_변경이력"
 BIZ_MASTER = "02_업체검색마스터"
 BIZ_BLOCK = "08_삭제·재등록차단"
 NO_LOG_FIELDS = {"last_verified"}
+# 앱 DB → 엑셀 역동기화(sync/scripts/reverse-sync-*.mjs)만 켠다 — 관리자가 앱에서 고친 값·잠금 목록을 엑셀에 옮겨야 해서
+# 잠금 보호·리뷰수 감소 차단을 건너뛴다. 워크플로가 환경변수로만 켜고, Claude 단계의 Bash 허용 규칙으로는 켤 수 없다.
+TRUSTED = os.environ.get("PIJA_TRUSTED_SYNC") == "1"
 
 
 def normkey(s):
@@ -483,12 +486,12 @@ def cmd_apply(wb, args):
                 cur = row_dict(sh, r)
                 sets = dict(op["set"])
                 locked = {x.strip() for x in str(cur.get("admin_locked_fields") or "").split(",") if x.strip()}
-                if sh.name in MASTER_SHEETS:
+                if sh.name in MASTER_SHEETS and not TRUSTED:
                     sets.pop("admin_locked_fields", None)
                     for f in list(sets):
                         if f in locked and f not in ALWAYS_REFRESH:
                             report["skipped"].append(f"{op['id']}.{f}: admin_locked_fields 보호"); sets.pop(f)
-                if sh.name == BIZ_MASTER and ("google_review_count_ref" in sets or "google_rating_ref" in sets):
+                if not TRUSTED and sh.name == BIZ_MASTER and ("google_review_count_ref" in sets or "google_rating_ref" in sets):
                     def num(x):
                         try: return float(str(x).replace(",", ""))
                         except Exception: return None
@@ -516,7 +519,8 @@ def cmd_apply(wb, args):
                 if find_row(sh, key, row[key]):
                     report["errors"].append(f"#{i} {row[key]} 이미 있음 — update를 쓸 것"); continue
                 if sh.name in MASTER_SHEETS:
-                    row.pop("admin_locked_fields", None)
+                    if not TRUSTED:
+                        row.pop("admin_locked_fields", None)
                     ck = normkey(row.get("canonical_key"))
                     if ck and any(normkey(d.get("canonical_key")) == ck for d in sh.data_rows()):
                         report["errors"].append(f"#{i} canonical_key 중복: {ck}"); continue
