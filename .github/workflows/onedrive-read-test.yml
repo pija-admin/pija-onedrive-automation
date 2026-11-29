@@ -32,4 +32,32 @@ jobs:
             rclone --config "$scratch/rclone.conf" copyto "pija-onedrive:Documents/16.PIJA/Database/$file" "$scratch/$file"
             python3 -m zipfile --test "$scratch/$file" >/dev/null
             printf 'PASS: %s\n' "$file"
+            python3 - "$scratch/$file" <<'PIJA_README_PY'
+          import json, posixpath, sys, zipfile
+          import xml.etree.ElementTree as ET
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              book = ET.fromstring(z.read("xl/workbook.xml"))
+              sheet = next(s for s in book.findall(".//{*}sheet") if s.get("name") == "00_README")
+              rel_id = next(v for k, v in sheet.attrib.items() if k.endswith("}id"))
+              rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+              target = next(r.get("Target") for r in rels if r.get("Id") == rel_id)
+              path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("xl", target))
+              strings = []
+              if "xl/sharedStrings.xml" in z.namelist():
+                  shared = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                  strings = ["".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")) for si in shared]
+              print("README " + posixpath.basename(sys.argv[1]))
+              for row in ET.fromstring(z.read(path)).findall(".//{*}row"):
+                  cells = {}
+                  for c in row.findall("{*}c"):
+                      v = c.findtext("{*}v")
+                      if c.get("t") == "s" and v is not None:
+                          v = strings[int(v)]
+                      elif c.get("t") == "inlineStr":
+                          v = "".join(t.text or "" for t in c.findall(".//{*}t"))
+                      if v:
+                          cells[c.get("r")] = v
+                  if cells:
+                      print("README row " + json.dumps(cells, ensure_ascii=False))
+          PIJA_README_PY
           done
