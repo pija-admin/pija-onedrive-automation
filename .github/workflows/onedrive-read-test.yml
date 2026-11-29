@@ -1,0 +1,35 @@
+name: OneDrive read-only test
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  read-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+    steps:
+      - name: Install rclone
+        run: sudo apt-get install -y --no-install-recommends rclone
+      - name: Download and validate the two workbooks without modifying OneDrive
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${PIJA_RCLONE_CONFIG:-}" ]]; then
+            echo "::error::Repository secret PIJA_RCLONE_CONFIG is not configured."
+            exit 1
+          fi
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/rclone.conf" "$scratch/PIJA_LocalBiz_Automation.xlsx" "$scratch/PIJA_ThingsToDo_Automation.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/rclone.conf"
+          unset PIJA_RCLONE_CONFIG
+          for file in PIJA_LocalBiz_Automation.xlsx PIJA_ThingsToDo_Automation.xlsx; do
+            rclone --config "$scratch/rclone.conf" copyto "pija-onedrive:Documents/16.PIJA/Database/$file" "$scratch/$file"
+            python3 -m zipfile --test "$scratch/$file" >/dev/null
+            printf 'PASS: %s\n' "$file"
+          done
