@@ -1,0 +1,89 @@
+name: PIJA live official source probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/onedrive-live-source.yml']
+permissions: {}
+jobs:
+  test-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: sudo apt-get install -y --no-install-recommends rclone python3-openpyxl
+      - name: Read OneDrive copy without modifying it
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+          RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "${PIJA_RCLONE_CONFIG:-}"
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/config.ini" "$scratch/source.xlsx" "$scratch/output.xlsx" "$scratch/roundtrip.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/config.ini"
+          unset PIJA_RCLONE_CONFIG
+          remote="pija-onedrive:Documents/16.PIJA/Database/PIJA_Automation_Test"
+          rclone --config "$scratch/config.ini" copyto "$remote/run-46241644607-1/PIJA_ThingsToDo_Automation.xlsx" "$scratch/source.xlsx"
+          /usr/bin/python3 - "$scratch/source.xlsx" <<'PY'
+          import datetime as dt
+          from html.parser import HTMLParser
+          import re
+          import sys
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+          from openpyxl import load_workbook
+          
+          url = "https://www.gardensbythebay.com.sg/en/things-to-do/calendar-of-events/christmas-wonderland-2026.html"
+          class Visible(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.skip = 0
+                  self.parts = []
+              def handle_starttag(self, tag, attrs):
+                  if tag in ("script", "style"):
+                      self.skip += 1
+              def handle_endtag(self, tag):
+                  if tag in ("script", "style"):
+                      self.skip = max(0, self.skip-1)
+              def handle_data(self, data):
+                  if not self.skip:
+                      self.parts.append(data)
+          def verified(s):
+              s = " ".join(s.casefold().split())
+              return all(re.search(term, s) for term in (
+                  r"christmas wonderland", r"27\s+nov(?:ember)?\s+2026", r"3\s+jan(?:uary)?\s+2027",
+                  r"6[.:]30\s*pm\s*[-–—]\s*11[.:]00\s*pm", r"last admission at\s+10[.:]15\s*pm"))
+          def decision(text, matches):
+              return "verified" if verified(text) and matches == 1 else "hold"
+          assert decision("", 1) == "hold"
+          assert decision("Christmas Wonderland", 1) == "hold"
+          print("PASS: missing or incomplete source -> HOLD; no OneDrive write")
+          with urlopen(Request(url, headers={"User-Agent": "PIJA source verification"}), timeout=25) as response:
+              if urlsplit(response.url).hostname != "www.gardensbythebay.com.sg":
+                  sys.exit("HOLD: unexpected source domain")
+              raw = response.read(5_000_001)
+              if len(raw) > 5_000_000:
+                  sys.exit("HOLD: official page exceeds probe limit")
+          p = Visible()
+          p.feed(raw.decode("utf-8", errors="replace"))
+          text = " ".join(p.parts)
+          assert decision(text, 0) == decision(text, 2) == "hold"
+          wb = load_workbook(sys.argv[1], read_only=True)
+          rows = iter(wb["02_즐길거리마스터"].values)
+          header = next(rows)
+          def day(v):
+              return v.date().isoformat() if isinstance(v, dt.datetime) else str(v)[:10]
+          matched = [d for row in rows if (d := dict(zip(header,row))) and
+                     re.sub(r"[^a-z0-9]+"," ",str(d.get("title_en") or "").casefold()).strip() in
+                     {"christmas wonderland","christmas wonderland 2026","christmas wonderland at gardens by the bay"} and
+                     day(d.get("start_date")) == "2026-11-27" and day(d.get("end_date")) == "2027-01-03" and
+                     urlsplit(str(d.get("official_url") or "")).hostname in
+                     {"www.gardensbythebay.com.sg","gardensbythebay.com.sg","www.christmaswonderland.sg","christmaswonderland.sg"}]
+          if decision(text,len(matched)) != "verified":
+              sys.exit(f"HOLD: official fields confirmed={verified(text)}; matching workbook rows={len(matched)}; nothing saved")
+          same = matched[0].get("event_time_note") == "18:30-23:00; 마지막 입장 22:15"
+          print(f"PASS: live official source matched exactly one workbook row; operating hours unchanged={same}; no OneDrive write")
+          PY
