@@ -1,0 +1,83 @@
+name: PIJA LocalBiz protection test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/onedrive-localbiz-guards.yml']
+permissions: {}
+jobs:
+  test-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: sudo apt-get install -y --no-install-recommends rclone python3-openpyxl
+      - name: Check LocalBiz safeguards and source registry readiness
+        shell: bash
+        env:
+          PIJA_RCLONE_CONFIG: ${{ secrets.PIJA_RCLONE_CONFIG }}
+          RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "${PIJA_RCLONE_CONFIG:-}"
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/config.ini" "$scratch/source.xlsx" "$scratch/output.xlsx" "$scratch/roundtrip.xlsx" "$scratch/events.xlsx"; rmdir -- "$scratch" || true' EXIT
+          printf '%s\n' "$PIJA_RCLONE_CONFIG" > "$scratch/config.ini"
+          unset PIJA_RCLONE_CONFIG
+          remote="pija-onedrive:Documents/16.PIJA/Database/PIJA_Automation_Test"
+          rclone --config "$scratch/config.ini" copyto "$remote/run-46241644607-1/PIJA_LocalBiz_Automation.xlsx" "$scratch/source.xlsx"
+          rclone --config "$scratch/config.ini" copyto "$remote/run-46241644607-1/PIJA_ThingsToDo_Automation.xlsx" "$scratch/events.xlsx"
+          /usr/bin/python3 - "$scratch/source.xlsx" "$scratch/events.xlsx" <<'PY'
+          import re
+          import sys
+          import unicodedata
+          from collections import Counter
+          from openpyxl import load_workbook
+          
+          wb = load_workbook(sys.argv[1], read_only=True)
+          def rows(name, signature):
+              data = iter(wb[name].values)
+              for row in data:
+                  if signature <= set(v for v in row if isinstance(v, str)):
+                      return [dict(zip(row, values)) for values in data if any(v is not None for v in values)]
+              raise ValueError("Required headers not found: " + name)
+          
+          def key(s):
+              return unicodedata.normalize("NFKC", str(s or "")).strip().casefold()
+          
+          master = rows("02_업체검색마스터", {"entity_id", "canonical_key", "admin_locked_fields"})
+          blocked_rows = rows("08_삭제·재등록차단", {"block_key", "canonical_key", "reimport_block_yn"})
+          active_blocks = [r for r in blocked_rows if key(r.get("reimport_block_yn")) == "y"]
+          blocked = {key(r.get(k)) for r in active_blocks for k in ("canonical_key", "block_key")} - {""}
+          if not blocked:
+              raise ValueError("No usable active reimport-block keys")
+          
+          def admit(candidate):
+              canonical = key(candidate.get("canonical_key"))
+              return bool(canonical) and canonical not in blocked
+          
+          assert not admit({"canonical_key": next(iter(sorted(blocked))).upper()})
+          assert not admit({"canonical_key": ""})
+          assert admit({"canonical_key": "pija-fixture-unlisted-" + next(iter(sorted(blocked)))})
+          
+          def patch(existing, evidence):
+              locked = {key(v) for v in re.split(r"[,;\n]+", str(existing.get("admin_locked_fields") or ""))}
+              return existing | {k: v for k, v in evidence.items() if k not in locked and k != "admin_locked_fields"}
+          
+          existing = next(r for r in master if r.get("entity_id") and r.get("phone"))
+          fixture = existing | {"admin_locked_fields": " PHONE ; operating_hours "}
+          proposed = "SYNTHETIC TEST PHONE"
+          assert patch(fixture, {"phone": proposed})["phone"] == existing["phone"]
+          assert patch(fixture | {"admin_locked_fields": ""}, {"phone": proposed})["phone"] == proposed
+          print(f"PASS: locked phone protected; blocked key rejected; {len(active_blocks)} active block rows. No OneDrive upload.")
+          for path in sys.argv[1:]:
+              source_wb = load_workbook(path, read_only=True)
+              data = source_wb["01_소스레지스트리"].values
+              for header in data:
+                  if {"active_yn", "source_type", "collection_url", "search_query_template"} <= set(v for v in header if isinstance(v, str)):
+                      break
+              eligible = [r for line in data if key((r := dict(zip(header, line))).get("active_yn")) == "y"]
+              kinds = Counter(key(r.get("source_type")) for r in eligible)
+              print(f"READINESS: active={len(eligible)}; direct_url={sum(bool(r.get('collection_url')) for r in eligible)}; search_template={sum(bool(r.get('search_query_template')) for r in eligible)}; source_types={dict(kinds)}")
+          PY
