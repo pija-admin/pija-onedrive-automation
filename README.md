@@ -15,7 +15,7 @@
 현재(2026-11-29): 엑셀 갱신 + 앱 DB 동기화 + 사진 반영까지 한 워크플로로 동작. SEMO 프로토타입(semo-prototype/scripts)에서 쓰던 동기화 스크립트를 `sync/`로 옮겨 PIJA 전용으로 정리했다 — 이제 SEMO 코드는 실행에 쓰지 않는다.
 
 ## 매일 갱신 (`.github/workflows/pija-daily-update.yml`)
-- 일정: 매일 23:00 UTC = **07:00 싱가포르**. GitHub에서 돌기 때문에 PC가 꺼져 있어도 된다(GitHub 예약은 몇 분~수십 분 늦게 시작될 수 있음).
+- 일정(2026-11-30 변경): **즐길거리 매일 07:00**, **업체검색 매주 수요일 14:00**(싱가포르). Claude는 구독 계정 사용량(5시간 한도)을 쓰므로 두 조사가 같은 시간대에 겹치지 않게 뗐다. GitHub에서 돌기 때문에 PC가 꺼져 있어도 된다(GitHub 예약은 몇 분~수십 분 늦게 시작될 수 있음).
 - 두 워크북을 따로(병렬) 처리한다. 순서(각 워크북 00_README의 실행 순서):
   1. OneDrive 원본 다운로드(+ 그 시점의 크기·수정시각·해시 기록). 인증 파일은 Claude 단계 전에 지운다.
   2. **역동기화(앱 DB → 엑셀)** — 즐길거리 `sync/scripts/reverse-sync-admin-edits.mjs`, 업체 `sync/scripts/reverse-sync-biz-db-to-excel.mjs`. 관리자가 앱에서 고친 값·잠금 목록(admin_locked_fields)·직접 등록/삭제를 먼저 엑셀에 반영. 원래 스크립트는 SheetJS로 엑셀을 통째로 다시 저장해 서식이 바뀌었으므로, 여기서는 연산 목록(`work/reverse-sync-ops.json`)만 만들고 `PIJA_TRUSTED_SYNC=1 tools/xlsx_tool.py apply`로 적용한다.
