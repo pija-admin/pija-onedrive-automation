@@ -80,6 +80,20 @@ jobs:
           if [[ "$HAS_CLAUDE" != "true" ]]; then
             echo "::warning::CLAUDE_CODE_OAUTH_TOKEN 시크릿이 없어 건너뜀 (README 참고)"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          # 격일 조사(2026-11-30 사용자 결정 — 하루에 둘 다 하면 구독 5시간 한도에 걸림):
+          #   예약 실행에서 싱가포르 날짜가 홀수 날 = 업체검색, 짝수 날 = 즐길거리만 Claude 조사.
+          #   즐길거리는 차례가 아닌 날에도 역동기화·종료일 지난 행사 자동 종료·DB 반영은 매일 한다(Claude 없이 1~2분).
+          #   업체검색은 차례가 아닌 날 통째로 건너뜀. 수동 실행(workflow_dispatch)은 target 입력대로.
+          claude=true
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            day=$(TZ=Asia/Singapore date +%-d)
+            if (( day % 2 == 1 )); then turn=localbiz; else turn=thingstodo; fi
+            if [[ "$KIND" != "$turn" ]]; then
+              if [[ "$KIND" == "localbiz" ]]; then echo "오늘($day일)은 즐길거리 차례 — 업체검색 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+              claude=false; echo "오늘($day일)은 업체검색 차례 — 즐길거리는 Claude 조사 없이 동기화·종료 처리만"
+            fi
+          fi
+          echo "claude=$claude" >> "$GITHUB_OUTPUT"
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "db=$HAS_DB" >> "$GITHUB_OUTPUT"
           [[ "$HAS_DB" == "true" ]] || echo "::warning::SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / ADMIN_EMAIL 시크릿이 없어 앱 DB 동기화·사진 단계는 건너뜀"
@@ -138,7 +152,7 @@ jobs:
         run: python3 tools/xlsx_tool.py close-ended work/wb.xlsx --out work/close-ended-ops.json | tee work/close-ended-report.json
 
       - name: 4. Claude — research and update by 00_README rules
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.claude == 'true'
         shell: bash
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
