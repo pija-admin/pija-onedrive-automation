@@ -1,5 +1,5 @@
 name: PIJA daily workbook update
-# 즐길거리 매일 07:00, 업체검색 매주 수요일 14:00(싱가포르) — PC가 꺼져 있어도 GitHub에서 돈다.
+# 즐길거리 일~토 아침 하루 4번, 업체검색 토 오후~일 아침 4번(싱가포르 13·19·01·07시) — PC가 꺼져 있어도 GitHub에서 돈다.
 # 순서(각 워크북 00_README의 실행 순서 그대로):
 #   1. OneDrive 원본 내려받기
 #   2. 역동기화(앱 DB → 엑셀): 관리자가 앱에서 고친 값·잠금 목록·직접 등록/삭제를 엑셀에 먼저 반영
@@ -12,8 +12,9 @@ name: PIJA daily workbook update
 # mode=test 이면 OneDrive는 테스트 폴더에만 저장하고 DB 단계는 전부 --dry-run(읽기만).
 on:
   schedule:
-    - cron: '0 23 * * *'   # 매일 07:00 SGT — 즐길거리
-    - cron: '0 6 * * 3'    # 매주 수요일 14:00 SGT — 업체검색
+    # 2026-11-30 사용자 결정: 6시간마다 하루 4번(싱가포르 13·19·01·07시, 마지막이 07시), 일을 4번에 나눠 사용량 한도를 넘지 않게.
+    - cron: '0 5,11,17,23 * * 0-5'   # 즐길거리 — 일요일 13시 ~ 토요일 07시(싱가포르)
+    - cron: '0 5,11,17,23 * * 6'     # 업체검색 — 토요일 13시 ~ 일요일 07시(싱가포르), 주 1회
   workflow_dispatch:
     inputs:
       target:
@@ -27,7 +28,13 @@ on:
         default: '100'
       model:
         description: 'Claude 모델'
-        default: claude-sonnet-5-5
+        default: claude-opus-5-5
+      effort:
+        description: 'Claude effort'
+        default: medium
+      slot:
+        description: '나눠 할 일 슬롯(싱가포르 시각 13/19/1/7) — all이면 전부'
+        default: all
 
 permissions:
   contents: read
@@ -62,8 +69,9 @@ jobs:
       KIND: ${{ matrix.kind }}
       FILE: ${{ matrix.file }}
       MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode }}
-      BUDGET: ${{ inputs.budget_min || '100' }}
-      MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
+      BUDGET: ${{ inputs.budget_min || '75' }}
+      MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
+      EFFORT: ${{ inputs.effort || 'medium' }}
       ROOT: pija-onedrive:Documents/16.PIJA/Database
       RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
       MASTER_WORKBOOK_PATH: work/wb.xlsx
@@ -75,7 +83,8 @@ jobs:
         env:
           TARGET: ${{ inputs.target || 'both' }}
           SCHEDULE: ${{ github.event.schedule }}
-          CRON_BIZ: '0 6 * * 3'
+          SLOT_IN: ${{ inputs.slot }}
+          CRON_BIZ: '0 5,11,17,23 * * 6'
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_DB: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' && secrets.SUPABASE_URL != '' && secrets.ADMIN_EMAIL != '' }}
         run: |
@@ -92,6 +101,12 @@ jobs:
             if [[ "$KIND" != "$turn" ]]; then echo "이번 예약은 $turn 차례 — $KIND 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           fi
           echo "claude=$claude" >> "$GITHUB_OUTPUT"
+          # 슬롯 = 이번 예약이 싱가포르 몇 시 차례인지(GitHub 예약은 늦게 시작할 수 있어 구간으로 판단)
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            h=$(TZ=Asia/Singapore date +%-H)
+            if (( h >= 13 && h < 19 )); then slot=13; elif (( h >= 19 )); then slot=19; elif (( h < 7 )); then slot=1; else slot=7; fi
+          else slot="${SLOT_IN:-all}"; fi
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"; echo "슬롯: $slot"
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "db=$HAS_DB" >> "$GITHUB_OUTPUT"
           [[ "$HAS_DB" == "true" ]] || echo "::warning::SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / ADMIN_EMAIL 시크릿이 없어 앱 DB 동기화·사진 단계는 건너뜀"
@@ -149,6 +164,14 @@ jobs:
         if: steps.gate.outputs.run == 'true' && matrix.kind == 'thingstodo'
         run: python3 tools/xlsx_tool.py close-ended work/wb.xlsx --out work/close-ended-ops.json | tee work/close-ended-report.json
 
+      - name: 3-1. List app listings without photos
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.claude == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [[ "${{ steps.gate.outputs.db }}" == "true" ]]; then node sync/scripts/list-missing-photos.mjs --cat ${{ matrix.cat }} --limit 60; else echo '[]' > work/no-photo.json; fi
+
       - name: 4. Claude — research and update by 00_README rules
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.claude == 'true'
         shell: bash
@@ -156,7 +179,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -uo pipefail
-          python3 tools/render_prompt.py "$KIND" work/wb.xlsx "$BUDGET" > work/prompt.md
+          python3 tools/render_prompt.py "$KIND" work/wb.xlsx "$BUDGET" "${{ steps.gate.outputs.slot }}" > work/prompt.md
           end=$(( $(date +%s) + BUDGET * 60 ))      # 마감(= 프롬프트에 적힌 시각)
           stop_at=$(( end - 15 * 60 ))               # 마감 15분 전부터는 새로 이어 붙이지 않음
           tools=("Bash(python3 tools/xlsx_tool.py:*)" "Bash(date:*)" Read Write Edit Glob Grep WebSearch WebFetch)
@@ -169,7 +192,7 @@ jobs:
             [[ $round -gt 1 && $(date +%s) -ge $stop_at ]] && break
             set +e   # Claude가 오류·사용량 한도로 끝나도 그때까지 적용된 내용은 아래 검사·업로드·DB 반영으로 이어가게
             timeout --signal=INT "$(( left + 10 ))m" claude -p "$msg" "${resume[@]}" \
-              --model "$MODEL" --max-turns 400 --allowedTools "${tools[@]}" \
+              --model "$MODEL" --effort "$EFFORT" --max-turns 400 --allowedTools "${tools[@]}" \
               --output-format stream-json --verbose >> work/claude.jsonl
             rc=$?; set -e
             echo "round $round claude exit: $rc"
