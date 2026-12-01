@@ -29,10 +29,13 @@ BIZ = {
    - Google로 실제 영업 중임을 확인한 것만 게시(12번), 아니면 보류 + 사유.
    - tagline_ko·summary_ko·summary_en은 9번 규칙(금지 문구 포함)대로. Google 평점·리뷰수도 같은 연산에서 같이 채워.
    - 음식점이면 확인 가능한 메뉴를 05_메뉴에 행으로(7번, menu_id는 기존 형식 `<entity_id>-M01`). 06_업체사진현황에도 기존 관행대로 행을 추가하고 photos_note에 사진 출처를 남겨(15번).""",
+    "names": """**영어 이름 채우기** (2026-12-02 사용자 요청: 앱 영어 화면에 한국어 이름이 그대로 나옴) — title_en이 비어 있거나 title_ko와 사실상 같은(한글 그대로 복사된) 게시 행을 **이번 실행 {Q_names}곳**.
+   - 공식 홈페이지·Google 지도·공식 SNS에 실제로 쓰는 영어 상호/행사명을 찾아 title_en에 set + log(사유: 영어 이름 보강). 지점명은 공식 표기대로(예: "Paris Baguette Changi Airport T4").
+   - 번역해서 지어내지 마 — 공식 영어 이름을 확인 못 하면 그대로 두고 review_notes에 "영어 이름 확인 못 함"만 덧붙여.""",
     "sources": """**소스 기록** — 검색한 01_소스레지스트리 행의 last_crawled_at=오늘 등 기존 관행대로 갱신. 새 소스 후보는 등록하지 말고 04_실행요약 summary에 남겨(16번).""",
 }
 # 한 사이클(업체검색 = 토 13시~일 07시 주 1회) 전체 목표 → 4번 실행에 똑같이 나눔(2026-11-30 사용자 결정: 4등분해서 1등분씩).
-BIZ_CYCLE = {"reverify": 60, "reverify_pending": 40, "new": 12, "photos": 60}
+BIZ_CYCLE = {"reverify": 60, "reverify_pending": 40, "new": 12, "photos": 60, "names": 100}
 
 FUN = {
     "reverify": """**기존 레코드 재검증** (README 3·4·11·14·18번) — 종료가 아닌 행(진행중·예정·운영중·상시운영·임시휴관)만, last_verified가 오래된 순으로 **이번 실행 {Q_reverify}건**.
@@ -51,21 +54,24 @@ FUN = {
      딜 모음 매체(TheSmartLocal·Eatbook·SINGPromos 등)는 후보 발견용 — 날짜·조건·가격은 브랜드 공식 페이지나 공식 SNS로 확인한 것만 써(README 3·4번).
    - 다른 한인·현지 앱/사이트(예: eebsing)의 목록을 그대로 옮기지 마 — 원 출처(브랜드·주최자 공식 채널)에서 직접 확인해 우리 문장으로 써.
    - category는 7번 규칙(먹는 혜택=푸드, 사는 혜택=쇼핑, 참여형=이벤트, 대형행사=축제·행사), 조건(회원 전용·선착순·대상 지점)은 price_text·booking_policy에.""",
+    "names": """**영어 이름 채우기** (2026-12-02 사용자 요청: 앱 영어 화면에 한국어 이름이 그대로 나옴) — title_en이 비어 있거나 title_ko와 사실상 같은(한글 그대로 복사된) 게시 행을 **이번 실행 {Q_names}곳**.
+   - 공식 홈페이지·Google 지도·공식 SNS에 실제로 쓰는 영어 상호/행사명을 찾아 title_en에 set + log(사유: 영어 이름 보강). 지점명은 공식 표기대로(예: "Paris Baguette Changi Airport T4").
+   - 번역해서 지어내지 마 — 공식 영어 이름을 확인 못 하면 그대로 두고 review_notes에 "영어 이름 확인 못 함"만 덧붙여.""",
     "sources": """**신규 소스** — 꾸준히 쓸 만한 공식 소스를 찾으면 16번 기준으로 01_소스레지스트리에 추가(active_yn=Y, crawl_status=신규). 검색한 소스는 last_crawled_at=오늘 등 기존 관행대로 갱신.""",
     "check": """**05_검증결과** — 기존 행 관행대로 오늘 실행의 점검 결과 행을 추가.""",
 }
 # 한 사이클(즐길거리 = 13시~다음날 07시 하루) 전체 목표 → 4번 실행에 똑같이 나눔.
-FUN_CYCLE = {"reverify": 40, "new": 16, "deals": 32, "photos": 40}
+FUN_CYCLE = {"reverify": 40, "new": 16, "deals": 32, "photos": 40, "names": 16}
 
 LOCALBIZ_NOTES = """신규 행의 변경이력 change_type은 기존 관행대로 "신규 등록". 카테고리는 README 6번의 9개(앱과 같은 이름)만 써. 기존 행 카테고리를 일괄로 바꾸지는 마(재검증하다 명백히 틀린 것만 근거와 함께 고쳐). area는 README 17번 표준값(플래닝 에어리어 한글명)."""
 THINGSTODO_NOTES = """신규 행의 변경이력 change_type은 기존 관행대로 "ADD", 수정은 "UPDATE". category는 README 6번의 11개 값만 새로 써(기존에 섞여 있는 '한인주최행사' 같은 값은 새로 만들지 마). area는 17번 허용값 목록 밖의 값을 만들지 마."""
 
 if kind == "localbiz":
     blocks, cycle, notes, label, fname = BIZ, BIZ_CYCLE, LOCALBIZ_NOTES, "업체검색", "PIJA_LocalBiz_Automation.xlsx"
-    every, last_only = ["new", "reverify", "reverify_pending"], ["sources"]
+    every, last_only = ["new", "reverify", "reverify_pending", "names"], ["sources"]
 else:
     blocks, cycle, notes, label, fname = FUN, FUN_CYCLE, THINGSTODO_NOTES, "즐길거리", "PIJA_ThingsToDo_Automation.xlsx"
-    every, last_only = ["deals", "new", "reverify"], ["sources", "check"]
+    every, last_only = ["deals", "new", "reverify", "names"], ["sources", "check"]
 manual = slot not in ("13", "19", "1", "7")
 part = 1 if manual else 4                      # 수동 실행은 사이클 전체, 예약은 4분의 1
 q = {k: max(1, -(-v // part)) for k, v in cycle.items()}
