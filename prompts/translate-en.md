@@ -4,7 +4,7 @@ PIJA(싱가포르 생활 앱) 즐길거리·업체검색 리스팅의 한국어 
 field 뜻: priceRaw(가격·입장료), reservationNote(예약 안내), accessNote(가는 법), travelerTip(방문 팁), rainNote(우천 시),
 wheelchairNote, strollerNote, recommendedTime(추천 시간대), eventTimeNote(행사 시간 안내), attrCategory/attrSubcategory(짧은 분류명),
 hoursNote(영업시간), mrt(가까운 MRT역), organizer(주최), subcategoryFree(업체 세부 업종), signatureItems(대표 메뉴·상품),
-priceRange(가격대), tagline(업체 한 줄 소개), __desc(리스팅 소개 1~3문장).
+priceRange(가격대), tagline(업체 한 줄 소개), __desc(리스팅 소개 1~3문장), loc(지역 이름 — 공식 영어 지명, 예: 마리나베이·시빅디스트릭트 → Marina Bay · Civic District, 전역 → Islandwide), __tag(검색 태그 한 단어·짧은 구 — 짧은 영어 키워드로).
 
 출력: `work/translated.json` — {원문 ko 그대로: 영어} 객체 하나를 Write 도구로 한 번에 써(유효한 JSON, 입력 전부 포함).
 규칙:

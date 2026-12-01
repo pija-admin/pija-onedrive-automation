@@ -29,7 +29,7 @@ async function fetchRows() {
   const rows = [];
   for (const cat of ["fun", "localbiz"]) {
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from("listings").select("id, cat, description, details").eq("cat", cat).eq("status", "active").range(from, from + 999);
+      const { data, error } = await supabase.from("listings").select("id, cat, loc, description, details").eq("cat", cat).eq("status", "active").range(from, from + 999);
       if (error) throw error;
       rows.push(...data);
       if (data.length < 1000) break;
@@ -47,6 +47,9 @@ function sourcesOf(r) {
     if (typeof v === "string" && KO.test(v)) out.push([f, v.trim()]);
   }
   // 영어 설명이 없거나 한국어가 섞여 있으면 description을 번역해 descEn으로
+  // 지역(listings.loc 컬럼)과 검색 태그(searchTagsArr 배열 — 태그마다 따로 번역)도 영어로(2026-12-02: 영어 검색용)
+  if (typeof r.loc === "string" && KO.test(r.loc)) out.push(["loc", r.loc.trim()]);
+  if (Array.isArray(d.searchTagsArr)) d.searchTagsArr.forEach((t) => { if (typeof t === "string" && KO.test(t)) out.push(["__tag", t.trim()]); });
   // (우리가 번역해 넣은 descEn — en.__desc와 같은 값 — 은 원문이 바뀌면 다시 번역되도록 계속 추적.
   //  엑셀 summary_en 등 다른 곳에서 온 영어 설명은 건드리지 않는다)
   const descEn = d.descEn;
@@ -59,8 +62,13 @@ function buildDict(rows) {
   for (const r of rows) {
     const en = r.details?.en || {}, src = r.details?.enSrc || {};
     for (const [f, ko] of Object.entries(src)) {
+      if (f === "searchTagsArr") {
+        const kos = String(ko).split("|"), ens = Array.isArray(en.searchTagsArr) ? en.searchTagsArr : [];
+        if (kos.length === ens.length) kos.forEach((k, i) => { if (k && ens[i] && !KO.test(ens[i])) dict.set(k, ens[i]); });
+        continue;
+      }
       const e = en[f];
-      if (ko && e && !KO.test(e)) dict.set(ko, e);
+      if (ko && typeof e === "string" && e && !KO.test(e)) dict.set(ko, e);
     }
   }
   return dict;
@@ -98,11 +106,17 @@ async function apply() {
     const en = {}, enSrc = {};
     let descEn = d.descEn;
     for (const [f, ko] of sourcesOf(r)) {
+      if (f === "__tag") continue; // 태그는 아래에서 배열 통째로
       const e = dict.get(ko);
       if (!e) continue;
       enSrc[f] = ko;
       en[f] = e;
       if (f === "__desc") descEn = e;
+    }
+    // 태그: 전부(한글 아닌 태그는 그대로) 영어로 바꿀 수 있을 때만 en.searchTagsArr
+    if (Array.isArray(d.searchTagsArr) && d.searchTagsArr.some((t) => typeof t === "string" && KO.test(t))) {
+      const tags = d.searchTagsArr.map((t) => (typeof t === "string" && KO.test(t) ? dict.get(t.trim()) : t));
+      if (tags.every(Boolean)) { en.searchTagsArr = tags; enSrc.searchTagsArr = d.searchTagsArr.map((t) => String(t).trim()).join("|"); }
     }
     const same = JSON.stringify(en) === JSON.stringify(d.en || {}) && JSON.stringify(enSrc) === JSON.stringify(d.enSrc || {}) && descEn === d.descEn;
     if (same) continue;
