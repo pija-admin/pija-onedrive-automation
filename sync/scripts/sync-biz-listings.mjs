@@ -91,6 +91,8 @@ function readMasterSheet() {
       subcategoryFree: nz(r["subcategory_free"]),
       tagline: nz(r["tagline_ko"]),
       taglineEn: nz(r["tagline_en"]),
+      // 앱 영어 화면 설명 — 예전엔 업체 동기화가 summary_en을 안 넣어서 새 업체는 영어 설명이 비었다(2026-12-02).
+      descEn: nz(r["summary_en"]),
       building: nz(r["building"]),
       mrt: nz(r["nearest_mrt"]),
       phone: nz(r["phone"]),
@@ -298,6 +300,8 @@ function buildUpdatePatch(excelRow, dbRow) {
   // 아예 다루지 않는(README 7·8번) 필드는 excelRow.details에 애초에 없으므로 자동으로 보존된다.
   for (const [key, newVal] of Object.entries(excelRow.details)) {
     if (lockedFields.has(key)) continue;
+    // 운영자·사장님이 설명을 직접 고친 업체(desc 잠금)는 영어 설명도 덮어쓰지 않는다
+    if (key === "descEn" && (lockedFields.has("desc") || lockedFields.has("descEn"))) continue;
     if (key === "semoPartner" || key === "bookable") continue; // 신규 등록시에만 기본값 사용, 기존 값은 절대 덮어쓰지 않음
     if ((key === "googleRatingRef" || key === "googleReviewCountRef") && !reviewCountImproved) continue;
     if (newVal === null || newVal === undefined) continue;

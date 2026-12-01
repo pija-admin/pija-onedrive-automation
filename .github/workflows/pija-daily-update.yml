@@ -276,6 +276,24 @@ jobs:
           node sync/scripts/upload-photos.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee work/photos.log
           { echo; echo "### 사진 반영 (${MODE})"; echo '```'; cat work/photos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 9. English text for the app (new Korean → details.en)
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          # 앱 영어 화면용 — 새로 생긴 한국어 안내 문구(가격·예약·가는 법·영업시간 등)만 번역해 DB details.en에 넣는다(2026-12-02).
+          set +e
+          node sync/scripts/translate-en.mjs collect --out work/to-translate.json --limit 300
+          n=$(python3 -c "import json;print(len(json.load(open('work/to-translate.json',encoding='utf-8'))))" 2>/dev/null || echo 0)
+          if [[ "$n" -gt 0 ]] && ! grep -qs '"status":"rejected"' work/claude.jsonl; then
+            timeout 20m claude -p "$(cat prompts/translate-en.md)" --model "$MODEL" --effort low --max-turns 30               --allowedTools Read Write --output-format json > work/translate-claude.json
+          fi
+          node sync/scripts/translate-en.mjs apply --in work/translated.json ${{ steps.gate.outputs.dry }} | tee work/translate.log
+          { echo; echo "### 영어 번역 (${MODE})"; echo "새 문구 ${n}개"; cat work/translate.log; } >> "$GITHUB_STEP_SUMMARY"
+          true
+
       - name: Save geocode caches
         if: always() && steps.gate.outputs.run == 'true'
         uses: actions/cache/save@v4
