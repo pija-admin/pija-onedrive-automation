@@ -214,8 +214,23 @@ jobs:
             set +e   # Claude가 오류·사용량 한도로 끝나도 그때까지 적용된 내용은 아래 검사·업로드·DB 반영으로 이어가게
             timeout --signal=INT "$(( left + 10 ))m" claude -p "$msg" "${resume[@]}" \
               --model "$MODEL" --effort "$EFFORT" --max-turns 400 --allowedTools "${tools[@]}" \
-              --output-format stream-json --verbose >> work/claude.jsonl
-            rc=$?; set -e
+              --output-format stream-json --verbose >> work/claude.jsonl &
+            cpid=$!
+            # 실시간 감시(2026-12-02 사용자 요청: 예약 작업은 usage credit(초과 사용)을 절대 쓰지 않게) — 5초마다 사용량을 읽어
+            # 세션 90%·주간 95%·초과 사용 시작·한도 도달 중 하나라도 보이면 그 자리에서 Claude를 강제 종료한다.
+            while kill -0 "$cpid" 2>/dev/null; do
+              if ! python3 tools/usage.py check work/claude.jsonl; then
+                echo "::warning::사용량 기준 도달 — Claude 강제 종료: $(python3 tools/usage.py line work/claude.jsonl)"
+                touch work/usage-stop
+                pkill -INT -f "claude -p" 2>/dev/null; kill -INT "$cpid" 2>/dev/null
+                sleep 5
+                pkill -KILL -f "claude -p" 2>/dev/null; kill -KILL "$cpid" 2>/dev/null
+                break
+              fi
+              sleep 5
+            done
+            wait "$cpid"; rc=$?; set -e
+            [[ -f work/usage-stop ]] && break
             echo "round $round claude exit: $rc"
             if grep -q '"status":"rejected"' work/claude.jsonl; then echo "::warning::Claude 사용량 한도 도달 — 여기까지 적용된 내용으로 계속 진행"; break; fi
             # 사용량 브레이크(2026-12-02 사용자 요청: 한도를 넘지 않게) — 5시간 창 USAGE_STOP_5H, 주간 USAGE_STOP_7D 이상이면
@@ -311,7 +326,7 @@ jobs:
           set +e
           node sync/scripts/translate-en.mjs collect --out work/to-translate.json --limit 300
           n=$(python3 -c "import json;print(len(json.load(open('work/to-translate.json',encoding='utf-8'))))" 2>/dev/null || echo 0)
-          if [[ "$n" -gt 0 ]] && ! grep -qs '"status":"rejected"' work/claude.jsonl && [[ ! -f work/usage-stop ]]; then
+          if [[ "$n" -gt 0 ]] && ! grep -qs '"status":"rejected"' work/claude.jsonl && [[ ! -f work/usage-stop ]]              && USAGE_STOP_5H=0.80 USAGE_STOP_7D=0.90 python3 tools/usage.py check work/claude.jsonl; then   # 번역은 여유 있을 때만(credit 사용 방지)
             timeout 20m claude -p "$(cat prompts/translate-en.md)" --model "$MODEL" --effort low --max-turns 30               --allowedTools Read Write --output-format json > work/translate-claude.json
           fi
           node sync/scripts/translate-en.mjs apply --in work/translated.json ${{ steps.gate.outputs.dry }} | tee work/translate.log

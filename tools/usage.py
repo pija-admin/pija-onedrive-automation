@@ -30,10 +30,12 @@ def util(ev, win):
 def summary(path):
     ev = events(path)
     rejected = any(e.get("status") == "rejected" for e in ev)
+    # 초과 사용(usage credit)을 쓰기 시작한 신호 — 보이면 바로 멈춘다(2026-12-02 사용자 요청: 예약 작업은 credit 절대 사용 금지)
+    overage = any(e.get("isUsingOverage") for e in ev)
     if not ev:
-        return {"n": 0, "rejected": rejected}
+        return {"n": 0, "rejected": rejected, "overage": overage}
     first, last = ev[0], ev[-1]
-    return {"n": len(ev), "rejected": rejected,
+    return {"n": len(ev), "rejected": rejected, "overage": overage,
             "h5_start": util(first, "five_hour"), "h5_end": util(last, "five_hour"),
             "d7_start": util(first, "seven_day"), "d7_end": util(last, "seven_day")}
 
@@ -42,7 +44,7 @@ cmd, path = sys.argv[1], sys.argv[2]
 s = summary(path)
 stop5 = float(os.environ.get("USAGE_STOP_5H", "0.90")); stop7 = float(os.environ.get("USAGE_STOP_7D", "0.95"))
 if cmd == "check":
-    over = s.get("rejected") or (s.get("h5_end") or 0) >= stop5 or (s.get("d7_end") or 0) >= stop7
+    over = s.get("rejected") or s.get("overage") or (s.get("h5_end") or 0) >= stop5 or (s.get("d7_end") or 0) >= stop7
     sys.exit(1 if over else 0)
 if cmd == "line":
     if not s["n"]:
@@ -55,6 +57,7 @@ if cmd == "alert":
     kind, slot = sys.argv[3], sys.argv[4]
     label = {"thingstodo": "즐길거리", "localbiz": "업체검색"}.get(kind, kind)
     why = []
+    if s.get("overage"): why.append("초과 사용(usage credit) 신호가 보여 즉시 멈췄어요")
     if s.get("rejected"): why.append("구독 사용량 한도에 도달해 작업이 중간에 멈췄어요(예비 실행이 이어서 해요)")
     if os.path.exists("work/usage-stop") and not s.get("rejected"): why.append("한도에 가까워 작업을 일찍 멈췄어요(사람이 쓸 몫을 남김)")
     if (s.get("d7_end") or 0) >= 0.70: why.append(f"주간 사용률이 {pct(s.get('d7_end'))}예요 — 이번 주 남은 실행·수동 사용을 줄이는 게 좋아요")
