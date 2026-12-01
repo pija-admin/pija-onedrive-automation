@@ -16,6 +16,12 @@ on:
     # 2026-11-30 사용자 결정: 6시간마다 하루 4번(싱가포르 13·19·01·07시, 마지막이 07시), 일을 4번에 나눠 사용량 한도를 넘지 않게.
     - cron: '17 5,11,17,23 * * 0-5'   # 즐길거리 — 일요일 13시 ~ 토요일 07시(싱가포르)
     - cron: '17 5,11,17,23 * * 6'     # 업체검색 — 토요일 13시 ~ 일요일 07시(싱가포르), 주 1회
+    # 예비 실행(2026-12-02): GitHub가 예약을 건너뛰거나 2시간씩 늦게 돌리는 일이 있어(12/1 13시 건너뜀·19시 2시간 지연)
+    # 2시간 반 뒤에 한 번 더 — 같은 차례(날짜·슬롯)가 이미 끝났으면 바로 건너뛴다(아래 Skip check의 완료 표시 확인).
+    - cron: '47 7,13,19 * * 0-5'      # 즐길거리 예비(13·19·01시 몫)
+    - cron: '47 1 * * 1-6'            # 즐길거리 예비(07시 몫)
+    - cron: '47 7,13,19 * * 6'        # 업체검색 예비
+    - cron: '47 1 * * 0'              # 업체검색 예비(07시 몫)
   workflow_dispatch:
     inputs:
       target:
@@ -39,6 +45,8 @@ on:
 
 permissions:
   contents: read
+  actions: read    # 같은 차례가 이미 끝났는지(완료 표시 캐시) 확인
+  issues: write    # 사용량 한도 경고를 GitHub 이슈로 알림(2026-12-02 사용자 요청: 한도 모니터링·알림)
 
 defaults:
   run:
@@ -73,6 +81,8 @@ jobs:
       BUDGET: ${{ inputs.budget_min || '75' }}
       MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}   # Sonnet 5.5 — 구독 사용량을 Opus보다 덜 씀(2026-12-01)
       EFFORT: ${{ inputs.effort || 'medium' }}
+      USAGE_STOP_5H: '0.90'   # 5시간 창 사용률이 이 이상이면 Claude 작업을 멈춤(2026-12-02 사용자 결정: 90%)
+      USAGE_STOP_7D: '0.90'   # 주간 사용률 기준
       ROOT: pija-onedrive:Documents/16.PIJA/Database
       RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
       MASTER_WORKBOOK_PATH: work/wb.xlsx
@@ -86,6 +96,9 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           SLOT_IN: ${{ inputs.slot }}
           CRON_BIZ: '17 5,11,17,23 * * 6'
+          CRON_BIZ_B1: '47 7,13,19 * * 6'
+          CRON_BIZ_B2: '47 1 * * 0'
+          GH_TOKEN: ${{ github.token }}
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_DB: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' && secrets.SUPABASE_URL != '' && secrets.ADMIN_EMAIL != '' }}
         run: |
@@ -98,7 +111,7 @@ jobs:
           #   예약 실행은 cron 문자열로 어느 쪽인지 고르고, 수동 실행(workflow_dispatch)은 target 입력대로.
           claude=true
           if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
-            if [[ "$SCHEDULE" == "$CRON_BIZ" ]]; then turn=localbiz; else turn=thingstodo; fi
+            if [[ "$SCHEDULE" == "$CRON_BIZ" || "$SCHEDULE" == "$CRON_BIZ_B1" || "$SCHEDULE" == "$CRON_BIZ_B2" ]]; then turn=localbiz; else turn=thingstodo; fi
             if [[ "$KIND" != "$turn" ]]; then echo "이번 예약은 $turn 차례 — $KIND 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           fi
           echo "claude=$claude" >> "$GITHUB_OUTPUT"
@@ -108,6 +121,13 @@ jobs:
             if (( h >= 13 && h < 19 )); then slot=13; elif (( h >= 19 )); then slot=19; elif (( h < 7 )); then slot=1; else slot=7; fi
           else slot="${SLOT_IN:-all}"; fi
           echo "slot=$slot" >> "$GITHUB_OUTPUT"; echo "슬롯: $slot"
+          # 같은 차례(싱가포르 날짜·슬롯)가 이미 끝났으면(예비 실행) 건너뜀 — 완료 표시는 실행 끝에 캐시로 남긴다.
+          donekey="slotdone-$KIND-$(TZ=Asia/Singapore date +%F)-$slot"
+          echo "donekey=$donekey" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            hit=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/caches?key=$donekey" | python3 -c "import json,sys;print(json.load(sys.stdin).get('total_count',0))" 2>/dev/null || echo 0)
+            if [[ "$hit" != "0" ]]; then echo "이 차례($donekey)는 이미 끝남 — 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          fi
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "db=$HAS_DB" >> "$GITHUB_OUTPUT"
           [[ "$HAS_DB" == "true" ]] || echo "::warning::SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / ADMIN_EMAIL 시크릿이 없어 앱 DB 동기화·사진 단계는 건너뜀"
@@ -198,6 +218,9 @@ jobs:
             rc=$?; set -e
             echo "round $round claude exit: $rc"
             if grep -q '"status":"rejected"' work/claude.jsonl; then echo "::warning::Claude 사용량 한도 도달 — 여기까지 적용된 내용으로 계속 진행"; break; fi
+            # 사용량 브레이크(2026-12-02 사용자 요청: 한도를 넘지 않게) — 5시간 창 USAGE_STOP_5H, 주간 USAGE_STOP_7D 이상이면
+            # 더 이어 붙이지 않는다(이미 한 작업은 아래에서 그대로 검사·업로드·DB 반영). 사람이 쓸 몫을 남겨 둔다.
+            if python3 tools/usage.py check work/claude.jsonl; then :; else echo "::warning::사용량 브레이크 — $(python3 tools/usage.py line work/claude.jsonl)"; touch work/usage-stop; break; fi
             sid=$(python3 -c "import json;r=[json.loads(l) for l in open('work/claude.jsonl',encoding='utf-8') if l.startswith('{')];r=[e for e in r if e.get('type')=='result'];print(r[-1].get('session_id','') if r else '')")
             done_flag=$(python3 -c "import json;r=[json.loads(l) for l in open('work/claude.jsonl',encoding='utf-8') if l.startswith('{')];r=[e for e in r if e.get('type')=='result'];t=(r[-1].get('result') or '').strip().splitlines() if r else [];print('1' if t and t[-1].strip()=='ALL_DONE' else '')")
             [[ -n "$done_flag" || -z "$sid" ]] && break
@@ -218,6 +241,7 @@ jobs:
           print(f"## {os.environ['FILE']} ({os.environ['MODE']})\n")
           print((last or {}).get("result") or "(Claude 최종 요약 없음 — 시간 초과 또는 오류. 적용된 연산까지는 저장됨)")
           PY
+          { echo; echo "### 구독 사용량"; python3 tools/usage.py line work/claude.jsonl; } >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: 5. Safety check (format kept, nothing deleted)
@@ -287,12 +311,39 @@ jobs:
           set +e
           node sync/scripts/translate-en.mjs collect --out work/to-translate.json --limit 300
           n=$(python3 -c "import json;print(len(json.load(open('work/to-translate.json',encoding='utf-8'))))" 2>/dev/null || echo 0)
-          if [[ "$n" -gt 0 ]] && ! grep -qs '"status":"rejected"' work/claude.jsonl; then
+          if [[ "$n" -gt 0 ]] && ! grep -qs '"status":"rejected"' work/claude.jsonl && [[ ! -f work/usage-stop ]]; then
             timeout 20m claude -p "$(cat prompts/translate-en.md)" --model "$MODEL" --effort low --max-turns 30               --allowedTools Read Write --output-format json > work/translate-claude.json
           fi
           node sync/scripts/translate-en.mjs apply --in work/translated.json ${{ steps.gate.outputs.dry }} | tee work/translate.log
           { echo; echo "### 영어 번역 (${MODE})"; echo "새 문구 ${n}개"; cat work/translate.log; } >> "$GITHUB_STEP_SUMMARY"
           true
+
+      - name: Mark this slot done (backup run skips it)
+        if: github.event_name == 'schedule' && steps.gate.outputs.run == 'true' && steps.gate.outputs.claude == 'true'
+        run: |
+          # 한도에 걸려(rejected) 중간에 끊긴 차례는 표시하지 않음 — 2시간 반 뒤 예비 실행이 이어서 한다.
+          if grep -qs '"status":"rejected"' work/claude.jsonl; then echo "한도로 끊김 — 완료 표시 안 함"; echo "skip=1" >> "$GITHUB_ENV"; else mkdir -p work/done && date -u > work/done/at; fi
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'schedule' && steps.gate.outputs.run == 'true' && steps.gate.outputs.claude == 'true' && env.skip != '1'
+        with:
+          path: work/done
+          key: ${{ steps.gate.outputs.donekey }}
+
+      - name: Usage alert (GitHub issue)
+        if: always() && steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 한도 도달·브레이크·주간 사용률 70% 이상이면 이슈로 알림(이메일로 옴). 같은 제목의 열린 이슈가 있으면 댓글로.
+          msg=$(python3 tools/usage.py alert work/claude.jsonl "$KIND" "${{ steps.gate.outputs.slot }}" || true)
+          [[ -z "$msg" ]] && { echo "알림 없음"; exit 0; }
+          title="자동화 구독 사용량 알림"
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          num=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "$api/issues?state=open&per_page=50" | python3 -c "import json,sys,os;print(next((str(i['number']) for i in json.load(sys.stdin) if i.get('title')==os.environ['T']),''))" T="$title" 2>/dev/null || true)
+          body=$(python3 -c "import json,sys;print(json.dumps({'body':sys.argv[1]+'\n\n실행: '+sys.argv[2]}))" "$msg" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          if [[ -n "$num" ]]; then curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" "$api/issues/$num/comments" -d "$body" >/dev/null
+          else curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" "$api/issues" -d "$(python3 -c "import json,sys;b=json.loads(sys.argv[1]);b['title']=sys.argv[2];print(json.dumps(b))" "$body" "$title")" >/dev/null; fi
+          echo "알림 보냄: $msg"
 
       - name: Save geocode caches
         if: always() && steps.gate.outputs.run == 'true'
