@@ -81,8 +81,8 @@ jobs:
       BUDGET: ${{ inputs.budget_min || '75' }}
       MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}   # Sonnet 5.5 — 구독 사용량을 Opus보다 덜 씀(2026-12-01)
       EFFORT: ${{ inputs.effort || 'medium' }}
-      USAGE_STOP_5H: '0.90'   # 5시간 창 사용률이 이 이상이면 Claude 작업을 멈춤(2026-12-02 사용자 결정: 90%)
-      USAGE_STOP_7D: '0.90'   # 주간 사용률 기준
+      USAGE_STOP_5H: '0.90'   # 현재 세션(5시간 창) 사용률이 이 이상이면 이번 실행의 Claude 작업을 멈춤(2026-12-02 사용자 결정: 90%)
+      USAGE_STOP_7D: '0.95'   # 주간 사용률 기준(2026-12-02 사용자 결정: 95%)
       ROOT: pija-onedrive:Documents/16.PIJA/Database
       RCLONE_ONEDRIVE_ACCESS_SCOPES: Files.ReadWrite offline_access
       MASTER_WORKBOOK_PATH: work/wb.xlsx

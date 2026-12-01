@@ -40,7 +40,7 @@ def summary(path):
 pct = lambda v: "?" if v is None else f"{round(v * 100)}%"
 cmd, path = sys.argv[1], sys.argv[2]
 s = summary(path)
-stop5 = float(os.environ.get("USAGE_STOP_5H", "0.90")); stop7 = float(os.environ.get("USAGE_STOP_7D", "0.90"))
+stop5 = float(os.environ.get("USAGE_STOP_5H", "0.90")); stop7 = float(os.environ.get("USAGE_STOP_7D", "0.95"))
 if cmd == "check":
     over = s.get("rejected") or (s.get("h5_end") or 0) >= stop5 or (s.get("d7_end") or 0) >= stop7
     sys.exit(1 if over else 0)
