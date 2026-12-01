@@ -12,9 +12,10 @@ name: PIJA daily workbook update
 # mode=test 이면 OneDrive는 테스트 폴더에만 저장하고 DB 단계는 전부 --dry-run(읽기만).
 on:
   schedule:
+    # 정각은 GitHub 예약이 몰려 30~60분 늦거나 건너뛰는 일이 있어 매시 17분에 시작(2026-12-01).
     # 2026-11-30 사용자 결정: 6시간마다 하루 4번(싱가포르 13·19·01·07시, 마지막이 07시), 일을 4번에 나눠 사용량 한도를 넘지 않게.
-    - cron: '0 5,11,17,23 * * 0-5'   # 즐길거리 — 일요일 13시 ~ 토요일 07시(싱가포르)
-    - cron: '0 5,11,17,23 * * 6'     # 업체검색 — 토요일 13시 ~ 일요일 07시(싱가포르), 주 1회
+    - cron: '17 5,11,17,23 * * 0-5'   # 즐길거리 — 일요일 13시 ~ 토요일 07시(싱가포르)
+    - cron: '17 5,11,17,23 * * 6'     # 업체검색 — 토요일 13시 ~ 일요일 07시(싱가포르), 주 1회
   workflow_dispatch:
     inputs:
       target:
@@ -84,7 +85,7 @@ jobs:
           TARGET: ${{ inputs.target || 'both' }}
           SCHEDULE: ${{ github.event.schedule }}
           SLOT_IN: ${{ inputs.slot }}
-          CRON_BIZ: '0 5,11,17,23 * * 6'
+          CRON_BIZ: '17 5,11,17,23 * * 6'
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_DB: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' && secrets.SUPABASE_URL != '' && secrets.ADMIN_EMAIL != '' }}
         run: |
