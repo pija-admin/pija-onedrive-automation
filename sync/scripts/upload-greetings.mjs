@@ -6,8 +6,8 @@ import { createClient } from "@supabase/supabase-js";
 import "dotenv/config";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const BUCKET = "app-content", PATH = "greetings-monthly.json", KEEP = 500;
-const KINDS = new Set(["slang-kr", "slang-sg", "quiz", "trend", "season", "humor", "cheer"]);
+const BUCKET = "app-content", PATH = "greetings-monthly.json", KEEP = 800; // 두세 달치
+const KINDS = new Set(["slang-kr", "slang-sg", "fashion", "brand", "celeb", "music", "screen", "food", "hotplace", "tech", "quiz", "trend", "season", "humor", "cheer"]);
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 
 async function current() {
