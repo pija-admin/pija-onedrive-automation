@@ -25,7 +25,7 @@ defaults:
 jobs:
   greetings:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -62,7 +62,7 @@ jobs:
           : > work/claude.jsonl
           if ! bash tools/preflight.sh; then echo "사용량 기준 이상 — 이번 달 작업은 예비 실행이나 수동 실행으로"; exit 0; fi
           sed "s/{{MONTH}}/${{ steps.gate.outputs.month }}/g" prompts/monthly-greetings.md > work/prompt.md
-          timeout 50m claude -p "$(cat work/prompt.md)" --model claude-sonnet-5-5 --effort medium --max-turns 200 \
+          timeout 55m claude -p "$(cat work/prompt.md)" --model claude-sonnet-5-5 --effort medium --max-turns 300 \
             --allowedTools Read Write WebSearch WebFetch --output-format stream-json --verbose >> work/claude.jsonl || true
           { echo "### 구독 사용량"; python3 tools/usage.py line work/claude.jsonl; } >> "$GITHUB_STEP_SUMMARY" || true
           python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY" || true
