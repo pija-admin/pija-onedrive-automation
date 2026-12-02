@@ -26,7 +26,8 @@ apply의 ops.json = 연산 배열:
   - admin_locked_fields 열 자체는 쓰지 않음.
   - 02_업체검색마스터: google_review_count_ref가 기존보다 클 때만 rating·count 둘 다 갱신(README 18번).
   - 02_업체검색마스터 신규 행: canonical_key가 08_삭제·재등록차단(reimport_block_yn=Y)이나 기존 행과 겹치면 거부.
-  - 02_즐길거리마스터 신규 행: canonical_key가 기존 행과 겹치면 거부.
+  - 02_즐길거리마스터 신규 행: canonical_key가 기존 행과 겹치면 거부. 이름(한·영)+시작일이 같은 행이 있어도 거부(2026-12-02).
+  - 02_업체검색마스터 신규 행: 이름이 같고 주소나 전화가 같은 행이 있으면 거부(2026-12-02).
   - 키 열(entity_id 등) 중복 추가 거부.
 """
 import json, os, re, sys, zipfile, shutil, tempfile
@@ -58,6 +59,35 @@ TRUSTED = os.environ.get("PIJA_TRUSTED_SYNC") == "1"
 def normkey(s):
     import unicodedata
     return unicodedata.normalize("NFKC", str(s or "")).strip().casefold()
+
+
+def normtitle(s):
+    """이름 비교용 — 공백·기호를 빼고 소문자로(예: '싱가포르 코믹콘 2026' == '싱가포르코믹콘2026')"""
+    import re
+    return re.sub(r"[^0-9a-z가-힣]", "", normkey(s))
+
+
+def find_similar(sh, row):
+    """canonical_key 형식이 달라 못 잡는 중복(2026-12-02 코믹콘 2026 이중 등록)을 잡는다.
+    즐길거리: 이름(한글 또는 영어)이 같고 시작일이 같으면 같은 행사. 업체: 이름이 같고 주소나 전화가 같으면 같은 업체."""
+    import re
+    names = {normtitle(row.get(k)) for k in ("title_ko", "title_en")} - {""}
+    if not names:
+        return None
+    is_fun = "start_date" in sh.headers
+    digits = lambda v: re.sub(r"\D", "", str(v or ""))[-8:]
+    for d in sh.data_rows():
+        if not ({normtitle(d.get(k)) for k in ("title_ko", "title_en")} & names):
+            continue
+        if is_fun:
+            if str(d.get("start_date") or "")[:10] == str(row.get("start_date") or "")[:10]:
+                return d
+        else:
+            same_addr = normtitle(d.get("address")) and normtitle(d.get("address")) == normtitle(row.get("address"))
+            same_phone = digits(d.get("phone")) and digits(d.get("phone")) == digits(row.get("phone"))
+            if same_addr or same_phone or not (row.get("address") or row.get("phone")):
+                return d
+    return None
 
 
 def col_to_idx(c):
@@ -527,6 +557,10 @@ def cmd_apply(wb, args):
                     ck = normkey(row.get("canonical_key"))
                     if ck and any(normkey(d.get("canonical_key")) == ck for d in sh.data_rows()):
                         report["errors"].append(f"#{i} canonical_key 중복: {ck}"); continue
+                    if not TRUSTED:
+                        dup = find_similar(sh, row)
+                        if dup:
+                            report["errors"].append(f"#{i} 이미 있는 레코드와 같음(이름·날짜/주소 일치): {dup.get('entity_id')} {dup.get('title_ko')} — 신규 대신 그 행을 update할 것"); continue
                     if sh.name == BIZ_MASTER and ck and BIZ_BLOCK in wb.sheet_paths:
                         b = wb.sheet(BIZ_BLOCK)
                         hit = [d for d in b.data_rows() if ck in (normkey(d.get("block_key")), normkey(d.get("canonical_key"))) and normkey(d.get("reimport_block_yn") or "Y") != "n"]
