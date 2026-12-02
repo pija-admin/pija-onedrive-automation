@@ -316,6 +316,8 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           node sync/scripts/upload-photos.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee work/photos.log
+          # 사진 보충(Claude 사용량 없음): 그래도 사진이 없는 리스팅은 공식 페이지의 대표 이미지(og:image 등)로 채운다(2026-12-02)
+          node sync/scripts/fill-photos-from-site.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee -a work/photos.log || true
           { echo; echo "### 사진 반영 (${MODE})"; echo '```'; cat work/photos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 9. English text for the app (new Korean → details.en)
