@@ -1,0 +1,85 @@
+name: PIJA monthly home greetings
+# 매달 1일(싱가포르 10:23)에 홈 인사말 새 문구를 만들어 앱에 올린다(2026-12-03 사용자 요청:
+# "한 달에 한 번 새 문구로 업데이트, 넌센스 퀴즈 등 새로, 한국·싱가포르 유행어도 팔로업").
+# Claude가 prompts/monthly-greetings.md대로 조사·작성 → upload-greetings.mjs가 검사 후 Supabase Storage(app-content/greetings-monthly.json)에 올림.
+# 앱은 하루 한 번 이 파일을 받아 섞으므로 앱 업데이트가 필요 없다.
+# 사용량: 일일 작업과 같은 규칙 — 시작 전 확인(preflight) + 끝난 뒤 확인, 세션 90%·주간 95% 이상이거나 credit 사용 중이면 시작하지 않음.
+on:
+  schedule:
+    - cron: '23 2 1 * *'     # 매달 1일 02:23 UTC = 싱가포르 10:23
+    - cron: '53 6 1 * *'     # 예비(GitHub가 예약을 건너뛸 때) — 이미 이번 달 것이 올라가 있으면 건너뜀
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: 'true면 검사만 하고 올리지 않음'
+        default: 'false'
+
+permissions:
+  contents: read
+  issues: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  greetings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          npm ci --prefix sync --no-audit --no-fund
+          mkdir -p work
+
+      - name: Skip if this month is already uploaded
+        id: gate
+        run: |
+          month=$(TZ=Asia/Singapore date +%Y-%m)
+          echo "month=$month" >> "$GITHUB_OUTPUT"
+          cur=$(curl -fsS "$SUPABASE_URL/storage/v1/object/public/app-content/greetings-monthly.json" | python3 -c "import json,sys;print(json.load(sys.stdin).get('month') or '')" || true)
+          if [[ "$cur" == "$month" && "${{ github.event_name }}" == "schedule" ]]; then echo "이번 달($month) 문구가 이미 있음 — 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Existing greetings list
+        if: steps.gate.outputs.run == 'true'
+        run: node sync/scripts/upload-greetings.mjs --existing
+
+      - name: Claude — research trends and write greetings
+        if: steps.gate.outputs.run == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -uo pipefail
+          : > work/claude.jsonl
+          if ! bash tools/preflight.sh; then echo "사용량 기준 이상 — 이번 달 작업은 예비 실행이나 수동 실행으로"; exit 0; fi
+          sed "s/{{MONTH}}/${{ steps.gate.outputs.month }}/g" prompts/monthly-greetings.md > work/prompt.md
+          timeout 40m claude -p "$(cat work/prompt.md)" --model claude-sonnet-5-5 --effort medium --max-turns 120 \
+            --allowedTools Read Write WebSearch WebFetch --output-format stream-json --verbose >> work/claude.jsonl || true
+          { echo "### 구독 사용량"; python3 tools/usage.py line work/claude.jsonl; } >> "$GITHUB_STEP_SUMMARY" || true
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY" || true
+          import json
+          r=[json.loads(l) for l in open("work/claude.jsonl",encoding="utf-8") if l.startswith("{")]
+          r=[e for e in r if e.get("type")=="result"]
+          print("\n### Claude 요약\n"+((r[-1].get("result") or "") if r else "(결과 없음)"))
+          EOF
+
+      - name: Validate and upload
+        if: steps.gate.outputs.run == 'true' && hashFiles('work/greetings-monthly.json') != ''
+        run: |
+          if [[ "${{ inputs.dry }}" == "true" ]]; then node sync/scripts/upload-greetings.mjs --dry-run; else node sync/scripts/upload-greetings.mjs; fi | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monthly-greetings
+          path: work/greetings-monthly.json
+          if-no-files-found: ignore
