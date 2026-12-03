@@ -320,6 +320,15 @@ jobs:
           node sync/scripts/fill-photos-from-site.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee -a work/photos.log || true
           { echo; echo "### 사진 반영 (${MODE})"; echo '```'; cat work/photos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 8-2. New-listing digest push (once a day for fun, weekly for localbiz)
+        if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          # 자동화가 올린 글은 글마다 알림을 보내지 않고(푸시 폭주 방지) 묶어서 한 통 — "새 즐길거리 N건이 올라왔어요"(2026-12-03)
+          node sync/scripts/notify-new-digest.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee -a "$GITHUB_STEP_SUMMARY" || true
+
       - name: 9. English text for the app (new Korean → details.en)
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
         env:
