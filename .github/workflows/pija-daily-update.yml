@@ -105,6 +105,10 @@ jobs:
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_DB: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' && secrets.SUPABASE_URL != '' && secrets.ADMIN_EMAIL != '' }}
         run: |
+          # 일시 정지(2026-12-03 사용자 요청: 주간 사용량이 다 차서 12월 6일 21:00 싱가포르까지 예약 실행 멈춤, 그 뒤 자동 재개).
+          # 다시 멈추려면 이 날짜만 바꾸면 된다. 수동 실행(workflow_dispatch)은 막지 않는다.
+          PAUSE_UNTIL="2026-12-06T13:00:00Z"
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" && "$(date -u +%Y-%m-%dT%H:%M:%SZ)" < "$PAUSE_UNTIL" ]]; then echo "일시 정지 중($PAUSE_UNTIL 까지) — 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [[ "$TARGET" != "both" && "$TARGET" != "$KIND" ]]; then echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [[ "$HAS_CLAUDE" != "true" ]]; then
             echo "::warning::CLAUDE_CODE_OAUTH_TOKEN 시크릿이 없어 건너뜀 (README 참고)"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
