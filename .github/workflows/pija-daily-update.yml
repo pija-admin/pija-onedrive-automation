@@ -320,7 +320,7 @@ jobs:
           node sync/scripts/fill-photos-from-site.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee -a work/photos.log || true
           { echo; echo "### 사진 반영 (${MODE})"; echo '```'; cat work/photos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 8-2. New-listing digest push (once a day for fun, weekly for localbiz)
+      - name: 8-2. New-listing push (every run, bundled per run; quiet 23-07 SGT)
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

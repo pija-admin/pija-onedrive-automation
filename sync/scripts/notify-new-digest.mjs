@@ -1,8 +1,8 @@
-// 자동화가 올린 새 즐길거리·업체를 하루(업체는 주) 한 번 묶어서 알림(2026-12-03 사용자 결정).
+// 자동화가 올린 새 즐길거리·업체를 실행마다 묶어서 알림(2026-12-03 사용자 결정: "하루 4번 돌 때마다 새 글이 올라오면 바로 알림").
 // DB 트리거(notify_new_post_subscribers)는 자동화가 넣은 글(details.entityId)을 일부러 알림에서 뺀다 — 한 번에 수십 건이라
 // 글마다 보내면 푸시가 쏟아지기 때문. 대신 이 스크립트가 "🎡 새 즐길거리 12건이 올라왔어요: ○○ 외 11건" 한 통을 보낸다.
 //   - 받는 사람: 그 카테고리 새 글 알림(notif_settings.새글_즐길거리 / 새글_업체검색)을 켠 회원
-//   - 언제: 즐길거리는 싱가포르 아침(6~11시) 실행 중 하루 한 번, 업체는 6일 넘게 지났을 때(주 1회 실행 뒤)
+//   - 언제: 자동화가 돌 때마다(하루 4번) 새 글이 있으면 바로. 단 밤 11시~아침 7시(싱가포르)엔 보내지 않고 다음 실행 때 함께.
 //   - 무엇을: 지난 묶음 알림 이후 새로 올라온(게시 중) 글. 처음엔 최근 24시간.
 // 알림 행(notifications)이 생기면 기존 웹훅(send-push)이 푸시를 보내고, 누르면 그 카테고리 목록이 열린다(semoCat).
 // 마지막으로 보낸 시각은 Supabase Storage app-content/digest-state.json에 남긴다.
@@ -13,8 +13,8 @@ import "dotenv/config";
 const CAT = process.argv[process.argv.indexOf("--cat") + 1];
 const DRY = process.argv.includes("--dry-run"), FORCE = process.argv.includes("--force");
 const CONF = {
-  fun: { setting: "새글_즐길거리", icon: "🎡", ko: "새 즐길거리", minGapH: 20, morningOnly: true },
-  localbiz: { setting: "새글_업체검색", icon: "🏪", ko: "새 업체", minGapH: 6 * 24, morningOnly: false },
+  fun: { setting: "새글_즐길거리", icon: "🎡", ko: "새 즐길거리" },
+  localbiz: { setting: "새글_업체검색", icon: "🏪", ko: "새 업체" },
 }[CAT];
 const BUCKET = "app-content", STATE = "digest-state.json";
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -31,10 +31,8 @@ async function main() {
   const sgHour = new Date(now + 8 * 3600e3).getUTCHours();
   const state = await readState();
   const last = state[CAT] ? Date.parse(state[CAT]) : now - 24 * 3600e3;
-  if (!FORCE) {
-    if (now - last < CONF.minGapH * 3600e3) { console.log(`마지막 묶음 알림(${state[CAT]}) 뒤 ${CONF.minGapH}시간이 안 지남 — 건너뜀`); return; }
-    if (CONF.morningOnly && !(sgHour >= 6 && sgHour < 11)) { console.log(`아침 실행이 아님(싱가포르 ${sgHour}시) — 건너뜀`); return; }
-  }
+  // 조용한 시간(밤 11시~아침 7시) — 이번엔 보내지 않고, 다음 실행이 이 사이 올라온 것까지 함께 보낸다
+  if (!FORCE && (sgHour >= 23 || sgHour < 7)) { console.log(`조용한 시간(싱가포르 ${sgHour}시) — 다음 실행 때 함께 보냄`); return; }
   const { data: rows, error } = await supabase.from("listings").select("id, title, created_at, status, details")
     .eq("cat", CAT).gt("created_at", new Date(last).toISOString()).order("created_at", { ascending: false }).limit(1000);
   if (error) throw error;
