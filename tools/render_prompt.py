@@ -86,7 +86,8 @@ for i, k in enumerate(keys, 1):
     lines.append(f"{i}. {t}")
 lines.append(f"{len(keys) + 1}. " + PHOTO_TASK.replace("{N}", str(q["photos"])))
 order = {"13": "1/4", "19": "2/4", "1": "3/4", "7": "4/4(마지막)"}
-when = "수동 실행 — 사이클 전체 분량" if manual else f"싱가포르 {slot}시, 사이클의 {order[slot]}"
+clock = {"13": "14:33", "19": "20:33", "1": "02:33", "7": "08:33"}  # 2026-12-03 일정(슬롯 이름은 그대로)
+when = "수동 실행 — 사이클 전체 분량" if manual else f"싱가포르 {clock.get(slot, slot)}, 사이클의 {order[slot]}"
 tasks = (f"이번 실행({when}) 할당량은 아래 숫자만큼이야. 채우면 끝내(ALL_DONE). "
          + ("이번이 사이클 마지막이라 소스 기록·검증결과도 맡아." if slot == "7" else "")
          + "\n" + "\n".join(lines))

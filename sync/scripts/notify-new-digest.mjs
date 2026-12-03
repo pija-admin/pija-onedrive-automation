@@ -2,7 +2,7 @@
 // DB 트리거(notify_new_post_subscribers)는 자동화가 넣은 글(details.entityId)을 일부러 알림에서 뺀다 — 한 번에 수십 건이라
 // 글마다 보내면 푸시가 쏟아지기 때문. 대신 이 스크립트가 "🎡 새 즐길거리 12건이 올라왔어요: ○○ 외 11건" 한 통을 보낸다.
 //   - 받는 사람: 그 카테고리 새 글 알림(notif_settings.새글_즐길거리 / 새글_업체검색)을 켠 회원
-//   - 언제: 자동화가 돌 때마다(하루 4번) 새 글이 있으면 바로. 단 밤 11시~아침 7시(싱가포르)엔 보내지 않고 다음 실행 때 함께.
+//   - 언제: 자동화가 돌 때마다(하루 4번) 새 글이 있으면 바로. 단 밤 11시~아침 8시(싱가포르, 새벽 02:33 실행)엔 보내지 않고 08:33 실행 때 함께.
 //   - 무엇을: 지난 묶음 알림 이후 새로 올라온(게시 중) 글. 처음엔 최근 24시간.
 // 알림 행(notifications)이 생기면 기존 웹훅(send-push)이 푸시를 보내고, 누르면 그 카테고리 목록이 열린다(semoCat).
 // 마지막으로 보낸 시각은 Supabase Storage app-content/digest-state.json에 남긴다.
@@ -31,8 +31,8 @@ async function main() {
   const sgHour = new Date(now + 8 * 3600e3).getUTCHours();
   const state = await readState();
   const last = state[CAT] ? Date.parse(state[CAT]) : now - 24 * 3600e3;
-  // 조용한 시간(밤 11시~아침 7시) — 이번엔 보내지 않고, 다음 실행이 이 사이 올라온 것까지 함께 보낸다
-  if (!FORCE && (sgHour >= 23 || sgHour < 7)) { console.log(`조용한 시간(싱가포르 ${sgHour}시) — 다음 실행 때 함께 보냄`); return; }
+  // 조용한 시간(밤 11시~아침 8시, 새벽 02:33 실행 포함 — 2026-12-03 사용자 요청) — 보내지 않고 08:33 실행이 함께 보낸다
+  if (!FORCE && (sgHour >= 23 || sgHour < 8)) { console.log(`조용한 시간(싱가포르 ${sgHour}시) — 다음 실행 때 함께 보냄`); return; }
   const { data: rows, error } = await supabase.from("listings").select("id, title, created_at, status, details")
     .eq("cat", CAT).gt("created_at", new Date(last).toISOString()).order("created_at", { ascending: false }).limit(1000);
   if (error) throw error;

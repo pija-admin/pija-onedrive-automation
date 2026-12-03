@@ -1,5 +1,5 @@
 name: PIJA daily workbook update
-# 즐길거리 일~토 아침 하루 4번, 업체검색 토 오후~일 아침 4번(싱가포르 13·19·01·07시) — PC가 꺼져 있어도 GitHub에서 돈다.
+# 즐길거리 매일 4번, 업체검색 토 오후~일 아침 4번(싱가포르 08:33·14:33·20:33·02:33, 6시간 간격) — PC가 꺼져 있어도 GitHub에서 돈다.
 # 순서(각 워크북 00_README의 실행 순서 그대로):
 #   1. OneDrive 원본 내려받기
 #   2. 역동기화(앱 DB → 엑셀): 관리자가 앱에서 고친 값·잠금 목록·직접 등록/삭제를 엑셀에 먼저 반영
@@ -12,16 +12,18 @@ name: PIJA daily workbook update
 # mode=test 이면 OneDrive는 테스트 폴더에만 저장하고 DB 단계는 전부 --dry-run(읽기만).
 on:
   schedule:
-    # 정각은 GitHub 예약이 몰려 30~60분 늦거나 건너뛰는 일이 있어 매시 17분에 시작(2026-12-01).
-    # 2026-11-30 사용자 결정: 6시간마다 하루 4번(싱가포르 13·19·01·07시, 마지막이 07시), 일을 4번에 나눠 사용량 한도를 넘지 않게.
-    - cron: '17 5,11,17,23 * * 0-5'   # 즐길거리 — 일요일 13시 ~ 토요일 07시(싱가포르)
-    - cron: '17 5,11,17,23 * * 6'     # 업체검색 — 토요일 13시 ~ 일요일 07시(싱가포르), 주 1회
-    # 예비 실행(2026-12-02): GitHub가 예약을 건너뛰거나 2시간씩 늦게 돌리는 일이 있어(12/1 13시 건너뜀·19시 2시간 지연)
-    # 2시간 반 뒤에 한 번 더 — 같은 차례(날짜·슬롯)가 이미 끝났으면 바로 건너뛴다(아래 Skip check의 완료 표시 확인).
-    - cron: '47 7,13,19 * * 0-5'      # 즐길거리 예비(13·19·01시 몫)
-    - cron: '47 1 * * 1-6'            # 즐길거리 예비(07시 몫)
-    - cron: '47 7,13,19 * * 6'        # 업체검색 예비
-    - cron: '47 1 * * 0'              # 업체검색 예비(07시 몫)
+    # 2026-12-03 사용자 결정: 오전 8시 오늘의 뉴스보다 조금 늦게 시작해 6시간 간격 —
+    # 싱가포르 08:33 · 14:33 · 20:33 · 02:33 (UTC 00:33 · 06:33 · 12:33 · 18:33). 정각을 피해 :33에(예약 몰림 방지).
+    # 사이클: 즐길거리 = 14:33 ~ 다음날 08:33(마지막), 업체검색 = 토 14:33 ~ 일 08:33, 주 1회.
+    - cron: '33 6,12,18 * * 0-5'     # 즐길거리 14:33·20:33·02:33(싱가포르) — 일~금(UTC)
+    - cron: '33 0 * * 1-6'           # 즐길거리 08:33(싱가포르) — 월~토
+    - cron: '33 6,12,18 * * 6'       # 업체검색 토 14:33·20:33·일 02:33(싱가포르)
+    - cron: '33 0 * * 0'             # 업체검색 일 08:33(싱가포르)
+    # 예비 실행: GitHub가 예약을 건너뛰거나 늦게 돌릴 때 2시간 반 뒤 한 번 더 — 같은 차례가 이미 끝났으면 건너뜀.
+    - cron: '3 9,15,21 * * 0-5'      # 즐길거리 예비
+    - cron: '3 3 * * 1-6'            # 즐길거리 예비(08:33 몫)
+    - cron: '3 9,15,21 * * 6'        # 업체검색 예비
+    - cron: '3 3 * * 0'              # 업체검색 예비(08:33 몫)
   workflow_dispatch:
     inputs:
       target:
@@ -95,9 +97,10 @@ jobs:
           TARGET: ${{ inputs.target || 'both' }}
           SCHEDULE: ${{ github.event.schedule }}
           SLOT_IN: ${{ inputs.slot }}
-          CRON_BIZ: '17 5,11,17,23 * * 6'
-          CRON_BIZ_B1: '47 7,13,19 * * 6'
-          CRON_BIZ_B2: '47 1 * * 0'
+          CRON_BIZ: '33 6,12,18 * * 6'
+          CRON_BIZ_LAST: '33 0 * * 0'
+          CRON_BIZ_B1: '3 9,15,21 * * 6'
+          CRON_BIZ_B2: '3 3 * * 0'
           GH_TOKEN: ${{ github.token }}
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_DB: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' && secrets.SUPABASE_URL != '' && secrets.ADMIN_EMAIL != '' }}
@@ -111,14 +114,15 @@ jobs:
           #   예약 실행은 cron 문자열로 어느 쪽인지 고르고, 수동 실행(workflow_dispatch)은 target 입력대로.
           claude=true
           if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
-            if [[ "$SCHEDULE" == "$CRON_BIZ" || "$SCHEDULE" == "$CRON_BIZ_B1" || "$SCHEDULE" == "$CRON_BIZ_B2" ]]; then turn=localbiz; else turn=thingstodo; fi
+            if [[ "$SCHEDULE" == "$CRON_BIZ" || "$SCHEDULE" == "$CRON_BIZ_LAST" || "$SCHEDULE" == "$CRON_BIZ_B1" || "$SCHEDULE" == "$CRON_BIZ_B2" ]]; then turn=localbiz; else turn=thingstodo; fi
             if [[ "$KIND" != "$turn" ]]; then echo "이번 예약은 $turn 차례 — $KIND 건너뜀"; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           fi
           echo "claude=$claude" >> "$GITHUB_OUTPUT"
           # 슬롯 = 이번 예약이 싱가포르 몇 시 차례인지(GitHub 예약은 늦게 시작할 수 있어 구간으로 판단)
           if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
             h=$(TZ=Asia/Singapore date +%-H)
-            if (( h >= 13 && h < 19 )); then slot=13; elif (( h >= 19 )); then slot=19; elif (( h < 7 )); then slot=1; else slot=7; fi
+            # 슬롯 이름(13/19/1/7)은 그대로 두고 시각만 2026-12-03 일정(14:33/20:33/02:33/08:33)에 맞춤
+            if (( h >= 14 && h < 20 )); then slot=13; elif (( h >= 20 || h < 2 )); then slot=19; elif (( h < 8 )); then slot=1; else slot=7; fi
           else slot="${SLOT_IN:-all}"; fi
           echo "slot=$slot" >> "$GITHUB_OUTPUT"; echo "슬롯: $slot"
           # 같은 차례(싱가포르 날짜·슬롯)가 이미 끝났으면(예비 실행) 건너뜀 — 완료 표시는 실행 끝에 캐시로 남긴다.
@@ -320,7 +324,7 @@ jobs:
           node sync/scripts/fill-photos-from-site.mjs --cat ${{ matrix.cat }} ${{ steps.gate.outputs.dry }} | tee -a work/photos.log || true
           { echo; echo "### 사진 반영 (${MODE})"; echo '```'; cat work/photos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 8-2. New-listing push (every run, bundled per run; quiet 23-07 SGT)
+      - name: 8-2. New-listing push (every run, bundled per run; quiet 23-08 SGT)
         if: steps.gate.outputs.run == 'true' && steps.gate.outputs.db == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
