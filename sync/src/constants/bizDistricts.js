@@ -60,6 +60,8 @@ export const BIZ_DISTRICTS = [
 
 export const BIZ_DISTRICT_ONLINE = "온라인·방문서비스";
 export const BIZ_DISTRICT_OVERSEAS = "해외";
+// 조호(JB) 업체·장소는 "해외"와 따로(2026-12-06 사용자 요청: JB도 지도로)
+export const BIZ_DISTRICT_JB = "조호바루(JB)";
 
 const SECTOR_TO_DISTRICT = {};
 for (const d of BIZ_DISTRICTS) for (const s of d.sectors) SECTOR_TO_DISTRICT[s] = d;
@@ -76,6 +78,7 @@ for (const [ko, en] of Object.entries(SG_AREA_EN)) KO_TO_EN[ko] = en;
 for (const d of BIZ_DISTRICTS) KO_TO_EN[d.ko] = d.en;
 KO_TO_EN[BIZ_DISTRICT_ONLINE] = "Online / Home Visit";
 KO_TO_EN[BIZ_DISTRICT_OVERSEAS] = "Overseas";
+KO_TO_EN[BIZ_DISTRICT_JB] = "Johor Bahru (JB)";
 export const bizLocLabel = (loc, en) => (en ? (KO_TO_EN[loc] || loc) : loc);
 
 // 업체 대문 "권역" 표시용 — 한글·영어 병기("노비나 (Novena)"). 영어명이 없거나 같으면 한쪽만.
@@ -108,6 +111,7 @@ export function sortAreaLocs(locs) {
   const idx = (l) => {
     const i = AREA_ORDER.indexOf(l);
     if (i >= 0) return i;
+    if (l === BIZ_DISTRICT_JB) return 890;
     if (l === BIZ_DISTRICT_ONLINE) return 900;
     if (l === BIZ_DISTRICT_OVERSEAS) return 901;
     return 800;
