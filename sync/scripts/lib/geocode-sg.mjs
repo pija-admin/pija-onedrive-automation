@@ -37,6 +37,17 @@ async function oneMap(q) {
   return inSg(c) && !isVague(c) ? c : null;
 }
 
+// OneMap 검색 API가 토큰 없이 "Unauthorized"를 돌려주게 바뀐 뒤(2026-12 확인) 우편번호 → 좌표는 Nominatim(OSM) 우편번호 검색으로.
+// 이용 조건: 초당 1건 이하 + User-Agent 필수.
+async function nominatimPostal(postal) {
+  await sleep(1100);
+  const j = await getJson(`https://nominatim.openstreetmap.org/search?postalcode=${postal}&country=sg&format=json&limit=1`);
+  const r = Array.isArray(j) ? j[0] : null;
+  if (!r) return null;
+  const c = { lat: Number(r.lat), lng: Number(r.lon) };
+  return inSg(c) && !isVague(c) ? c : null;
+}
+
 async function photon(q) {
   const j = await getJson(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lang=en&bbox=103.55,1.15,104.1,1.48`);
   const g = j?.features?.[0]?.geometry?.coordinates;
@@ -68,7 +79,7 @@ export async function geocodeSg(address, name) {
     return out;
   }
   const postal = (address || "").match(/\b(\d{6})\b/)?.[1];
-  if (postal) out = await oneMap(postal);
+  if (postal) out = await oneMap(postal) || await nominatimPostal(postal);
   if (!out && address && !/^singapore\b|virtual|online|islandwide|various/i.test(address.trim())) {
     // "24 Sentosa Gateway, Singapore 098137"처럼 쉼표 앞 첫 덩어리가 OneMap 검색에 가장 잘 맞는다.
     out = await oneMap(address.split(",")[0].trim()) || await photon(address);
