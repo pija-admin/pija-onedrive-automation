@@ -368,7 +368,7 @@ async function main() {
         likes: 0,
         event_start: excelRow.eventStart,
         event_end: excelRow.eventEnd,
-        details: { ...excelRow.details, entityId, recordKind: excelRow.recordKind, sellerNickname: "PIJA관리자", imageStatus: "미수집" },
+        details: { ...excelRow.details, entityId, recordKind: excelRow.recordKind, sellerNickname: "pija Chef", imageStatus: "미수집" },
         seller_id: adminId,
       };
       log.inserted.push({ entityId, title: excelRow.title });

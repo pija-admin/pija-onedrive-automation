@@ -361,7 +361,7 @@ async function main() {
         views: 0,
         likes: 0,
         details: {
-          ...excelRow.details, entityId, sellerNickname: "PIJA관리자", semoPartner: false, bookable: false,
+          ...excelRow.details, entityId, sellerNickname: "pija Chef", semoPartner: false, bookable: false,
           ...(menusByEntityId.get(entityId)?.length ? { menu: menusByEntityId.get(entityId), menuSource: "sheet" } : { menu: [] }),
         },
         seller_id: adminId,

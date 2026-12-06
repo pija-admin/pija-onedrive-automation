@@ -38,7 +38,7 @@ export function normalizeFunListingFromDb(row) {
     eventEnd: row.event_end || row.event_start,
     eventStartRaw: row.event_start ? new Date(row.event_start).getTime() : null,
     eventEndRaw: row.event_end ? new Date(row.event_end).getTime() : (row.event_start ? new Date(row.event_start).getTime() : null),
-    seller: d.sellerNickname ?? "PIJA관리자",
+    seller: d.sellerNickname ?? "pija Chef",
     temp: d.temp ?? 36.5,
     updatedAt: updatedAtMs,
     createdAt: createdAtMs,
@@ -83,7 +83,7 @@ export function denormalizeFunListingForDb(flat) {
   for (const [k, v] of Object.entries(flat)) {
     if (!FUN_DB_COLUMN_KEYS.has(k)) details[k] = v;
   }
-  details.sellerNickname = flat.seller ?? "PIJA관리자";
+  details.sellerNickname = flat.seller ?? "pija Chef";
   const priceNum = toNumericPriceClient(flat.price);
   if (priceNum === null) {
     if (flat.price) details.priceRaw = flat.price;
