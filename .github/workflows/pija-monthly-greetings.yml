@@ -81,9 +81,3 @@ jobs:
         run: |
           if [[ "${{ inputs.dry }}" == "true" ]]; then node sync/scripts/upload-greetings.mjs --dry-run; else node sync/scripts/upload-greetings.mjs; fi | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: monthly-greetings
-          path: work/greetings-monthly.json
-          if-no-files-found: ignore

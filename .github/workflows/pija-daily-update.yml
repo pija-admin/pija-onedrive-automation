@@ -398,14 +398,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: log-${{ matrix.kind }}
+          # 2026-12-20: 저장소 공개 — 워크북 내용이 담긴 Claude 기록·DB 반영 내역은 올리지 않고 실패 확인용 요약만
           path: |
-            work/claude.jsonl
             work/guard.json
-            work/*-report.json
-            work/*.log
-            work/ops-*.json
-            work/photos.json
-            work/reverse-sync-ops.json
-            sync/scripts/sync-output/*sync*.json
-          retention-days: 14
+          if-no-files-found: ignore
+          retention-days: 3
           if-no-files-found: ignore
