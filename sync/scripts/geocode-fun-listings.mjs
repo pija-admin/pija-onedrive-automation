@@ -7,10 +7,10 @@ import { createClient } from "@supabase/supabase-js";
 import "dotenv/config";
 import { fileURLToPath } from "node:url";
 import { geocodeSg } from "./lib/geocode-sg.mjs";
+import { fetchAll } from "./lib/fetch-all.mjs";
 
 export async function geocodeFunListings(supabase, { dryRun = false, log = console.log } = {}) {
-  const { data, error } = await supabase.from("listings").select("id, title, address, details").eq("cat", "fun").eq("status", "active");
-  if (error) throw error;
+  const data = await fetchAll(() => supabase.from("listings").select("id, title, address, details").eq("cat", "fun").eq("status", "active"));
   const targets = data.filter(r => r.details?.lat == null && (r.address || r.title));
   let filled = 0, missed = 0;
   for (const r of targets) {

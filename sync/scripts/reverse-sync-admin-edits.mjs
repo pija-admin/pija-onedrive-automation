@@ -35,6 +35,7 @@ import { dirname, join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { normalizeFunListingFromDb } from "../src/utils/funListing.js";
 import { buildOps, writeOps } from "./lib/excel-ops.mjs";
+import { fetchAll } from "./lib/fetch-all.mjs";
 
 const OPS_OUT = process.env.OPS_OUT || "work/reverse-sync-ops.json";
 
@@ -115,10 +116,8 @@ function nextIdInSeries(existingIds, prefix, pad) {
 }
 
 async function fetchActiveFunRows(supabase, today) {
-  const { data, error } = await supabase.from("listings").select("*").eq("cat", "fun")
-    .or(`event_end.is.null,event_end.gte.${today}`);
-  if (error) throw error;
-  return data;
+  return await fetchAll(() => supabase.from("listings").select("*").eq("cat", "fun")
+    .or(`event_end.is.null,event_end.gte.${today}`));
 }
 
 async function fetchDeletedEntityIds(supabase) {

@@ -30,6 +30,7 @@ import { geocodeFunListings } from "./geocode-fun-listings.mjs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { fetchAll } from "./lib/fetch-all.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUTPUT_DIR = join(__dirname, "sync-output");
@@ -195,8 +196,7 @@ function readMasterSheet() {
 //        업데이트 대상이 아니므로(위 isEnded 규칙) 애초에 무거운 조회에 넣을 필요가 없다.
 // ---------------------------------------------------------------------------
 async function fetchAllEntityMeta(supabase) {
-  const { data, error } = await supabase.from("listings").select("id, event_end, details->>entityId").eq("cat", "fun");
-  if (error) throw error;
+  const data = await fetchAll(() => supabase.from("listings").select("id, event_end, details->>entityId").eq("cat", "fun"));
   const meta = new Map();
   for (const row of data) {
     const entityId = row.entityId;
@@ -206,9 +206,8 @@ async function fetchAllEntityMeta(supabase) {
 }
 
 async function fetchActiveDbFunListings(supabase, today) {
-  const { data, error } = await supabase.from("listings").select("*").eq("cat", "fun")
-    .or(`event_end.is.null,event_end.gte.${today}`);
-  if (error) throw error;
+  const data = await fetchAll(() => supabase.from("listings").select("*").eq("cat", "fun")
+    .or(`event_end.is.null,event_end.gte.${today}`));
   const byEntityId = new Map();
   for (const row of data) {
     const entityId = row.details?.entityId;

@@ -14,6 +14,7 @@ import XLSX from "xlsx";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { fetchAll } from "./lib/fetch-all.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUTPUT_DIR = join(__dirname, "sync-output");
@@ -215,8 +216,7 @@ function menuPatchFor(sheetMenu, dbDetails) {
 // 2) DB 현재 상태 읽기 — 업체는 종료 개념이 없으니 fun처럼 가볍게/무겁게 나눌 필요 없이 한 번에.
 // ---------------------------------------------------------------------------
 async function fetchDbBizListings(supabase) {
-  const { data, error } = await supabase.from("listings").select("*").eq("cat", "localbiz");
-  if (error) throw error;
+  const data = await fetchAll(() => supabase.from("listings").select("*").eq("cat", "localbiz"));
   const byEntityId = new Map();
   for (const row of data) {
     const entityId = row.details?.entityId;
