@@ -224,6 +224,20 @@ async function fetchDeletedEntityIds(supabase) {
   return new Set(data.map(r => r.entity_id));
 }
 
+// 2026-12-29 사용자 요청: "즐길거리 푸드에 음식점 관련 정보이면 업체검색의 음식점으로" — 기간 한정 행사·할인(EVENT·
+// PROMOTION)이 아니라 식당 자체를 소개하는 항목(PLACE·ATTRACTION)은 즐길거리 대신 업체검색(localbiz, bizType=음식점)에
+// 올린다. 업체검색에 같은 주소(또는 같은 이름)의 가게가 이미 있으면 새로 올리지 않는다. 어느 쪽이든 그 entity_id는
+// fun_listing_deleted_entities에 남겨 다음 실행부터 즐길거리로 다시 올라오지 않게 한다.
+function isRestaurantPlace(row) {
+  return row.details?.funType === "푸드" && ["PLACE", "ATTRACTION"].includes(row.recordKind) && !row.eventEnd;
+}
+const normAddr = (a) => (a || "").toLowerCase().replace(/singapore|[^a-z0-9#]/g, "");
+async function findExistingBiz(supabase, row) {
+  const rows = await fetchAll(() => supabase.from("listings").select("id, title, address").eq("cat", "localbiz"));
+  const a = normAddr(row.address), t = (row.title || "").replace(/\s|\(.*?\)/g, "");
+  return rows.find((r) => (a && normAddr(r.address) === a) || (t && (r.title || "").replace(/\s|\(.*?\)/g, "") === t)) || null;
+}
+
 async function ensureAdminUserId(supabase) {
   const email = process.env.ADMIN_EMAIL;
   if (!email) throw new Error(".env에 ADMIN_EMAIL을 설정해주세요.");
@@ -348,6 +362,24 @@ async function main() {
       // 이미 끝난 행사는 새로 등록할 필요 없음(시작일만 있는 하루짜리 행사도 포함)
       if (isEnded(excelRow.eventStart, excelRow.eventEnd)) {
         log.skippedEndedNew += 1;
+        continue;
+      }
+      if (isRestaurantPlace(excelRow)) {
+        const existing = await findExistingBiz(supabase, excelRow);
+        log.movedToBiz = log.movedToBiz || [];
+        log.movedToBiz.push({ entityId, title: excelRow.title, existing: existing?.id || null });
+        if (!DRY_RUN) {
+          if (!existing) {
+            const { error } = await supabase.from("listings").insert({
+              cat: "localbiz", title: excelRow.title, title_en: excelRow.titleEn, description: excelRow.desc, price: null, free: false,
+              loc: excelRow.loc, address: excelRow.address, status: "active", photos: [], emoji: "🍽️", views: 0, likes: 0,
+              details: { ...excelRow.details, bizType: "음식점", entityId, movedFromFun: true, sellerNickname: "pija Chef", imageStatus: "미수집" },
+              seller_id: adminId,
+            });
+            if (error) log.errors.push({ entityId, title: excelRow.title, action: "insert-biz", error: error.message });
+          }
+          await supabase.from("fun_listing_deleted_entities").upsert({ entity_id: entityId }, { onConflict: "entity_id" });
+        }
         continue;
       }
       // 신규 항목 — 새로 등록
